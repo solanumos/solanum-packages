@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="${1:-}"
+tag="${2:-}"
+out="${3:-.}"
+image="${SOLANUM_IMAGE:-solanum-suite}"
+[[ -n $repo && -n $tag ]] || {
+  echo "usage: build REPO TAG [FOLDER]" >&2
+  exit 1
+}
+commit="$(git -C "$repo" rev-parse -q --verify "$tag^{commit}")" || {
+  echo "there's no $tag in $repo" >&2
+  exit 1
+}
+if [[ $tag == v[0-9]* ]] && git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+  version="$(printf '%s' "${tag#v}" | tr - '~')"
+else
+  version="0~$(TZ=UTC git -C "$repo" log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd "$commit").$(git -C "$repo" rev-parse --short "$commit")"
+fi
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+git -C "$repo" archive --format=tar "$commit" |
+  docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+    -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e HOME=/tmp \
+    -e SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$commit")" \
+    -v "$here:/tools:ro" -v "$out:/out" "$image" timeout 300 bash /tools/inside
+echo "Built $version from $tag, commit $commit, into $out"

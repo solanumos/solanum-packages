@@ -1,0 +1,99 @@
+#!/bin/sh
+set -eu
+
+if [ $# -ne 2 ]; then
+  echo "usage: fill THEME TEMPLATE" >&2
+  exit 1
+fi
+exec awk '
+function fail(message) {
+  print message > "/dev/stderr"
+  exit 1
+}
+
+function plain(text) {
+  if (text ~ /^"/) {
+    text = substr(text, 2)
+    return substr(text, 1, index(text, "\"") - 1)
+  }
+  sub(/[ \t]*#.*$/, "", text)
+  return text
+}
+
+function byte(pair) {
+  return (index("0123456789abcdef", substr(pair, 1, 1)) - 1) * 16 + index("0123456789abcdef", substr(pair, 2, 1)) - 1
+}
+
+function slot(name, kind, base, value, digits, rgb) {
+  if (name in values)
+    return values[name]
+  kind = name
+  sub(/.*_/, "", kind)
+  base = substr(name, 1, length(name) - length(kind) - 1)
+  if (!index(name, "_") || !(base in values) || kind !~ /^(strip|rgb|ansi|pt)$/)
+    fail(FILENAME ":" FNR ": " theme " has no " name)
+  value = values[base]
+  if (kind == "pt") {
+    if (value !~ /^[0-9]+(\.[0-9]+)?$/)
+      fail(FILENAME ":" FNR ": " base " isn\047t a size, so it has no " name)
+    return value * 3 / 4
+  }
+  if (length(value) != 7 || value !~ /^#[0-9A-Fa-f]+$/)
+    fail(FILENAME ":" FNR ": " base " isn\047t a colour, so it has no " name)
+  digits = tolower(substr(value, 2))
+  rgb = byte(substr(digits, 1, 2)) "," byte(substr(digits, 3, 2)) "," byte(substr(digits, 5, 2))
+  if (kind == "strip")
+    return substr(value, 2)
+  if (kind == "rgb")
+    return rgb
+  gsub(/,/, ";", rgb)
+  return "38;2;" rgb
+}
+
+FILENAME == theme {
+  line = $0
+  sub(/^[ \t]+/, "", line)
+  if (line == "" || line ~ /^#/)
+    next
+  if (line ~ /^\[/) {
+    table = line
+    gsub(/[][ \t]/, "", table)
+    next
+  }
+  split(line, parts, "=")
+  key = parts[1]
+  gsub(/[ \t]/, "", key)
+  value = substr(line, index(line, "=") + 1)
+  sub(/^[ \t]+/, "", value)
+  if (table == "aliases")
+    aliases[key] = plain(value)
+  else if (table == "")
+    values[key] = plain(value)
+  next
+}
+
+!resolved {
+  resolved = 1
+  do {
+    moved = 0
+    for (key in aliases)
+      if (!(key in values) && (aliases[key] in values)) {
+        values[key] = values[aliases[key]]
+        moved = 1
+      }
+  } while (moved)
+  for (key in aliases)
+    if (!(key in values))
+      fail(theme ": " key " stands for " aliases[key] ", which it has no value for")
+}
+
+{
+  rest = $0
+  out = ""
+  while (match(rest, /[{][{] [A-Za-z0-9_-]+ [}][}]/)) {
+    out = out substr(rest, 1, RSTART - 1) slot(substr(rest, RSTART + 3, RLENGTH - 6))
+    rest = substr(rest, RSTART + RLENGTH)
+  }
+  print out rest
+}
+' theme="$1" "$1" "$2"

@@ -31,13 +31,20 @@ function plain(text,   out, at, char) {
   return text
 }
 
+function colour(value) {
+  return length(value) == 7 && value ~ /^#[0-9A-Fa-f]+$/
+}
+
 function byte(pair) {
   return (index("0123456789abcdef", substr(pair, 1, 1)) - 1) * 16 + index("0123456789abcdef", substr(pair, 2, 1)) - 1
 }
 
 function slot(name, kind, base, value, digits, rgb) {
-  if (name in values)
+  if (name in values) {
+    if (values[name] ~ /^#/ && !colour(values[name]))
+      fail(FILENAME ":" FNR ": " name " is " values[name] ", which isn\047t a colour like #RRGGBB")
     return values[name]
+  }
   kind = name
   sub(/.*_/, "", kind)
   base = substr(name, 1, length(name) - length(kind) - 1)
@@ -49,7 +56,7 @@ function slot(name, kind, base, value, digits, rgb) {
       fail(FILENAME ":" FNR ": " base " isn\047t a size, so it has no " name)
     return value * 3 / 4
   }
-  if (length(value) != 7 || value !~ /^#[0-9A-Fa-f]+$/)
+  if (!colour(value))
     fail(FILENAME ":" FNR ": " base " isn\047t a colour, so it has no " name)
   digits = tolower(substr(value, 2))
   rgb = byte(substr(digits, 1, 2)) "," byte(substr(digits, 3, 2)) "," byte(substr(digits, 5, 2))
@@ -78,8 +85,11 @@ FILENAME == theme {
   sub(/^[ \t]+/, "", value)
   if (table == "aliases")
     aliases[key] = plain(value)
-  else if (table == "")
+  else if (table == "") {
     values[key] = plain(value)
+    if (key ~ /^(bg|fg|fg-2|raise|line|dim|color([0-9]|1[0-5]))$/ && !colour(values[key]))
+      fail(FILENAME ":" FNR ": " key " is " values[key] ", which isn\047t a colour like #RRGGBB")
+  }
   next
 }
 

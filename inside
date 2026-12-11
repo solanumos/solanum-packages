@@ -48,6 +48,15 @@ for control in "${controls[@]}"; do
       exit 1
     }
     install -D -m 755 "/tmp/target/release/${path##*/}" "$pkg$path"
+    if [[ $path == *-helper ]]; then
+      policy="$pkg/usr/share/polkit-1/actions/org.solanumos.$(basename "$path" -helper).policy"
+      mkdir -p "$(dirname "$policy")"
+      "$pkg$path" --policy >"$policy"
+      [[ -s $policy ]] || {
+        echo "$path --policy printed nothing" >&2
+        exit 1
+      }
+    fi
   done
   shlibs=""
   ((${#binaries[@]} == 0)) || shlibs="$(cd /tmp && dpkg-shlibdeps -O "${binaries[@]/#/debian/$package}")"

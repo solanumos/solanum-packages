@@ -60,4 +60,9 @@ LC_ALL=C sort -u -o "$scratch/files" "$scratch/files"
 [[ $target == *:* ]] || mkdir -p "$target"
 rsync -rlpt --files-from="$scratch/files" "$folder/" "$target/"
 rsync -rlpt --delete --exclude '.*' "$folder/dists" "$target/"
+mkdir -p "$folder/.published"
+for suite in $suites; do
+  rm -rf "$folder/.published/$suite"
+  cp -R "$folder/dists/$suite" "$folder/.published/$suite"
+done
 echo "Published $(wc -l <"$scratch/files" | tr -d ' ') packages and the suites${suites} to $target"

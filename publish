@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+target="${1:-}"
+[[ -n $target ]] || {
+  echo "usage: publish FOLDER, or HOST:FOLDER" >&2
+  exit 1
+}
+suites=""
+for release in "$folder"/dists/*/Release; do
+  [[ -f $release ]] || continue
+  suite="$(dirname "$release")"
+  [[ -f $suite/InRelease ]] || {
+    echo "${suite##*/} isn't signed, so sign comes first" >&2
+    exit 1
+  }
+  awk '
+    !state && /^-----BEGIN PGP SIGNED MESSAGE-----$/ { state = 1; next }
+    state == 1 && /^$/ { state = 2; next }
+    state == 2 && /^-----BEGIN PGP SIGNATURE-----$/ { exit }
+    state == 2 { sub(/^- /, ""); print }
+  ' "$suite/InRelease" | cmp -s - "$release" || {
+    echo "${suite##*/}'s signature is for another Release, so sign it again" >&2
+    exit 1
+  }
+  suites="$suites ${suite##*/}"
+done
+[[ -n $suites ]] || {
+  echo "$folder has no suite yet, so index a release first" >&2
+  exit 1
+}
+[[ $target == *:* ]] || mkdir -p "$target"
+rsync -rlpt --exclude '.*' "$folder/pool" "$target/"
+rsync -rlpt --delete --exclude '.*' "$folder/dists" "$target/"
+echo "Published the pool and the suites${suites} to $target"

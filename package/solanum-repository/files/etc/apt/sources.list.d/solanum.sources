@@ -1,0 +1,5 @@
+Types: deb
+URIs: https://solanumos.github.io/packages
+Suites: chert
+Components: main
+Signed-By: /usr/share/keyrings/solanum.asc

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+key="$here/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
+for command in gpg gpgv; do
+  command -v "$command" >/dev/null || {
+    echo "sign needs $command, from GnuPG" >&2
+    exit 1
+  }
+done
+[[ -f $key ]] || {
+  echo "there's no repository key in $key yet: make one with gpg, and put its public half there" >&2
+  exit 1
+}
+fingerprint="$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" && !fpr { fpr = $10 } END { print fpr }')"
+[[ -n $fingerprint ]] || {
+  echo "$key holds no OpenPGP key" >&2
+  exit 1
+}
+keyring="$(mktemp)"
+trap 'rm -f "$keyring"' EXIT
+gpg --dearmor <"$key" >"$keyring"
+signed=0
+for release in "$folder"/dists/*/Release; do
+  [[ -f $release ]] || continue
+  suite="$(dirname "$release")"
+  [[ ! -e $suite/InRelease ]] || continue
+  rm -f "$suite/InRelease.new"
+  gpg --local-user "$fingerprint" --digest-algo SHA512 --clearsign --output "$suite/InRelease.new" "$release"
+  gpgv --keyring "$keyring" "$suite/InRelease.new" 2>/dev/null || {
+    rm -f "$suite/InRelease.new"
+    echo "the signature of ${suite##*/} doesn't verify with $key, so it's left unsigned" >&2
+    exit 1
+  }
+  mv "$suite/InRelease.new" "$suite/InRelease"
+  echo "Signed ${suite##*/}"
+  signed=$((signed + 1))
+done
+((signed)) || echo "Every suite in $folder was signed already"

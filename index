@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+name="${1:-}"
+suite="${2:-chert-next}"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+pin="$here/package/solanum-repository/files/etc/apt/preferences.d/solanum"
+[[ -n $name && $suite =~ ^[a-z]+(-next)?$ ]] || {
+  echo "usage: index NAME [SUITE], where SUITE is chert-next if not given" >&2
+  exit 1
+}
+[[ -s $folder/releases/$name ]] || {
+  echo "$folder holds no release $name, so release $name comes first" >&2
+  exit 1
+}
+docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+  -v "$folder:/repository" -e NAME="$name" -e SUITE="$suite" -e HOME=/tmp \
+  solanum-suite timeout 600 bash -s <<'EOF'
+set -euo pipefail
+cd /repository
+work=".index-$SUITE"
+rm -rf "$work" ".old-$SUITE"
+mkdir -p "$work/main/binary-amd64" dists
+newest=0
+while read -r path; do
+  [[ -f $path ]] || {
+    echo "releases/$NAME names $path, which isn't in the pool" >&2
+    exit 1
+  }
+  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false packages "$path"
+  stamp="$(head -c 36 "$path" | tail -c 12 | tr -d ' ')"
+  ((stamp <= newest)) || newest="$stamp"
+done <"releases/$NAME" >"$work/main/binary-amd64/Packages"
+xz -9 -T1 -k "$work/main/binary-amd64/Packages"
+(
+  cd "$work"
+  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false \
+    -o APT::FTPArchive::Release::Origin=Solanum -o APT::FTPArchive::Release::Label=Solanum \
+    -o APT::FTPArchive::Release::Suite="$SUITE" -o APT::FTPArchive::Release::Codename="$SUITE" \
+    -o APT::FTPArchive::Release::Architectures=amd64 -o APT::FTPArchive::Release::Components=main \
+    -o APT::FTPArchive::Release::Description="Solanum's packages" \
+    -o APT::FTPArchive::Release::Date="$(LC_ALL=C date -u -d "@$newest" '+%a, %d %b %Y %H:%M:%S +0000')" \
+    release . >/tmp/Release
+)
+mv /tmp/Release "$work/Release"
+[[ ! -e dists/$SUITE ]] || mv "dists/$SUITE" ".old-$SUITE"
+mv "$work" "dists/$SUITE"
+rm -rf ".old-$SUITE"
+EOF
+names="$(cd "$folder" && find pool -name '*.deb' | sed 's|.*/||; s|_.*||' | LC_ALL=C sort -u | tr '\n' ' ')"
+printf 'Package: *\nPin: release o=Solanum\nPin-Priority: -1\n\nPackage: %s\nPin: release o=Solanum\nPin-Priority: 500\n' "${names% }" >"$pin"
+echo "Indexed $name as $suite in $folder/dists/$suite, unsigned"
+[[ -z $(git -C "$here" status --porcelain -- "$pin") ]] ||
+  echo "The pool holds packages the pin didn't list, so $pin changed: commit it, and release solanum-packages again"

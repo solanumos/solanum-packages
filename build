@@ -74,7 +74,7 @@ fi
   git -C "$repo" archive --format=tar --prefix=src/ "$commit"
   [[ -z $common ]] || git -C "$clone" archive --format=tar --prefix=solanum-common/ "$common"
 } | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
-  -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e HOME=/tmp \
+  -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e HOME=/tmp \
   -e SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$commit")" \
   "${mounts[@]}" "$image" timeout "$limit" bash /tools/inside
 echo "Built $version from $tag, commit $commit, into $out"

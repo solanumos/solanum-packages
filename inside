@@ -83,8 +83,9 @@ for control in "${controls[@]}"; do
     [[ -s $pkg/DEBIAN/conffiles ]] || rm "$pkg/DEBIAN/conffiles"
   fi
   size="$(du -sk --exclude=DEBIAN "$pkg" | cut -f1)"
-  awk -v version="$VERSION" -v size="$size" -v arch="$(dpkg --print-architecture)" -v shlibs="${shlibs#shlibs:Depends=}" '
-    /^(Version|Installed-Size):/ { next }
+  awk -v version="$VERSION" -v size="$size" -v arch="$(dpkg --print-architecture)" -v shlibs="${shlibs#shlibs:Depends=}" \
+    -v commit="$COMMIT" -v release="$RELEASE" '
+    /^(Version|Installed-Size|Git-Tag|Git-Commit):/ { next }
     /^Architecture: *any *$/ { $0 = "Architecture: " arch }
     index($0, "${shlibs:Depends}") {
       while ((at = index($0, "${shlibs:Depends}")))
@@ -96,7 +97,13 @@ for control in "${controls[@]}"; do
         next
     }
     { print }
-    /^Package:/ { print "Version: " version; print "Installed-Size: " size }
+    /^Package:/ {
+      print "Version: " version
+      print "Installed-Size: " size
+      if (release != "")
+        print "Git-Tag: " release
+      print "Git-Commit: " commit
+    }
   ' "$control" >"$pkg/DEBIAN/control"
   dpkg-deb --root-owner-group --build "$pkg" /out
 done

@@ -50,7 +50,7 @@ else
   published=/dev/null
   echo "The packages of $suite, which was never published:"
 fi
-awk '
+awk -v suite="$suite" '
   FILENAME != ARGV[2] && /^Package: / { name = $2 }
   FILENAME != ARGV[2] && /^Version: / {
     if (!(name in was)) old[++olds] = name
@@ -67,9 +67,15 @@ awk '
       if (!(names[i] in was)) line = line ", new"
       else if (!(both in published)) line = line ", was " was[names[i]]
       print line
+      if (tags[i] == "") untagged = untagged (untagged == "" ? " " : ", ") both
       kept[names[i]] = 1
     }
     for (i = 1; i <= olds; i++) if (!(old[i] in kept)) print "  " old[i] " " was[old[i]] ", gone"
+    fflush()
+    if (untagged != "") {
+      print "These have no Git-Tag, so they weren'\''t built from a signed tag, and " suite " isn'\''t signed:" untagged >"/dev/stderr"
+      exit 1
+    }
   }
 ' "$published" "$scratch/Packages"
 printf 'Sign %s with the repository'\''s key %s? [y/N] ' "$suite" "$fingerprint"

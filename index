@@ -30,14 +30,13 @@ while read -r path; do
     echo "$path has no Git-Tag, so it wasn't built from a signed tag, and nothing was indexed" >&2
     exit 1
   }
-  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false packages "$path"
+  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false -o APT::FTPArchive::SHA512=false packages "$path"
   stamp="$(head -c 36 "$path" | tail -c 12 | tr -d ' ')"
   ((stamp <= newest)) || newest="$stamp"
 done <"releases/$NAME" >"$work/main/binary-amd64/Packages"
-xz -9 -T1 -k "$work/main/binary-amd64/Packages"
 (
   cd "$work"
-  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false \
+  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false -o APT::FTPArchive::SHA512=false \
     -o APT::FTPArchive::Release::Origin=Solanum -o APT::FTPArchive::Release::Label=Solanum \
     -o APT::FTPArchive::Release::Suite="$SUITE" -o APT::FTPArchive::Release::Codename="$SUITE" \
     -o APT::FTPArchive::Release::Architectures=amd64 -o APT::FTPArchive::Release::Components=main \

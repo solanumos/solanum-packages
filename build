@@ -13,7 +13,11 @@ release=""
   echo "usage: build REPO TAG [FOLDER]" >&2
   exit 1
 }
-[[ -z $(git -C "$here" status --porcelain) ]] || {
+changes="$(git -C "$here" status --porcelain)" || {
+  echo "build can't tell whether its tools in $here are committed, so it stops" >&2
+  exit 1
+}
+[[ -z $changes ]] || {
   echo "build uses its tools and theme as committed, so commit the changes in $here first" >&2
   exit 1
 }

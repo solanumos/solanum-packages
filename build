@@ -18,6 +18,10 @@ limit=300
 }
 signed() {
   local said
+  grep -qs '^[^#[:space:]]' "$here/release-signers" || {
+    echo "$here/release-signers holds no release key yet, so $2 isn't built" >&2
+    exit 1
+  }
   if ! said="$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$1" -c gpg.ssh.program=ssh-keygen \
     -c gpg.ssh.allowedSignersFile="$here/release-signers" -c gpg.openpgp.program=false -c gpg.x509.program=false \
     verify-tag "refs/tags/$2" 2>&1)"; then

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
 name="${1:-}"
 suite="${2:-chert-next}"
 folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
-pin="$here/package/solanum-repository/files/etc/apt/preferences.d/solanum"
 [[ -n $name && $suite =~ ^[a-z]+(-next)?$ ]] || {
   echo "usage: index NAME [SUITE], where SUITE is chert-next if not given" >&2
   exit 1
@@ -48,8 +46,4 @@ mv /tmp/Release "$work/Release"
 mv "$work" "dists/$SUITE"
 rm -rf ".old-$SUITE"
 EOF
-names="$(cd "$folder" && find pool -name '*.deb' | sed 's|.*/||; s|_.*||' | LC_ALL=C sort -u | tr '\n' ' ')"
-printf 'Package: *\nPin: release o=Solanum\nPin-Priority: -1\n\nPackage: %s\nPin: release o=Solanum\nPin-Priority: 500\n' "${names% }" >"$pin"
 echo "Indexed $name as $suite in $folder/dists/$suite, unsigned"
-[[ -z $(git -C "$here" status --porcelain -- "$pin") ]] ||
-  echo "The pool holds packages the pin didn't list, so $pin changed: commit it, and release solanum-packages again"

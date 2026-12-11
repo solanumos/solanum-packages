@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+recipe="${1:-}"
+mirror="${2:-}"
+limit="${3:-3000}"
+[[ -n $recipe && -n $mirror && $limit =~ ^[0-9]+$ ]] || {
+  echo "usage: fetch RECIPE MIRROR [MEGABYTES], where MEGABYTES is 3000 if not given" >&2
+  exit 1
+}
+[[ -f $recipe/sources && -f $recipe/packages ]] || {
+  echo "$recipe holds no sources and packages files" >&2
+  exit 1
+}
+recipe="$(cd "$recipe" && pwd)"
+mkdir -p "$mirror"
+mirror="$(cd "$mirror" && pwd)"
+network=none
+mounts=(-v "$recipe:/recipe" -v "$mirror:/mirror")
+while read -r field value; do
+  case $field in
+  URIs:)
+    for uri in $value; do
+      case $uri in
+      file:* | copy:*)
+        path="${uri#*:}"
+        path="/${path#"${path%%[!/]*}"}"
+        mounts+=(-v "$path:$path:ro")
+        ;;
+      *) network=bridge ;;
+      esac
+    done
+    ;;
+  Signed-By:)
+    [[ $value != /* || ! -f $value ]] || mounts+=(-v "$value:$value:ro")
+    ;;
+  esac
+done <"$recipe/sources"
+[[ $network == none ]] || echo "The sources aren't all on this computer, so fetch uses the network"
+docker run --rm -i --network "$network" --pull never --platform linux/amd64 "${mounts[@]}" \
+  -e LIMIT="$limit" -e OWNER="$(id -u):$(id -g)" solanum-suite timeout 3600 bash -s <<'EOF'
+set -euo pipefail
+trap 'rm -rf /mirror/lock /mirror/partial; chown -R "$OWNER" /mirror /recipe 2>/dev/null || true' EXIT
+apt=/tmp/apt
+mkdir -p "$apt/lists/partial" "$apt/cache" "$apt/none"
+: >"$apt/status"
+cp /recipe/sources "$apt/image.sources"
+cat >"$apt/apt.conf" <<CONF
+Dir::State "$apt";
+Dir::State::lists "$apt/lists";
+Dir::State::status "$apt/status";
+Dir::Cache "$apt/cache";
+Dir::Cache::archives "/mirror";
+Dir::Etc::main "/dev/null";
+Dir::Etc::parts "$apt/none";
+Dir::Etc::sourcelist "$apt/image.sources";
+Dir::Etc::sourceparts "$apt/none";
+Dir::Etc::preferences "/recipe/preferences";
+Dir::Etc::preferencesparts "$apt/none";
+Dir::Etc::trusted "$apt/none/trusted.gpg";
+Dir::Etc::trustedparts "$apt/none";
+Acquire::Languages "none";
+Acquire::Check-Valid-Until "false";
+APT::Install-Recommends "true";
+CONF
+export APT_CONFIG="$apt/apt.conf"
+apt-get update -q --error-on=any
+essential="$(apt-cache dumpavail | awk '/^Package:/ { name = $2 } /^Essential: yes/ { print name }' | sort -u)"
+wanted="apt $essential $(sed -e 's/#.*//' /recipe/packages)"
+apt-get install -s -q $wanted | awk '/^Inst / { print $2, substr($3, 2) }' | sort >"$apt/plan"
+[[ -s $apt/plan ]] || {
+  echo "apt found nothing to install for the recipe" >&2
+  exit 1
+}
+while read -r name version; do
+  sha="$(apt-cache show "$name=$version" | awk '/^SHA256:/ && !sha { sha = $2 } END { print sha }')"
+  [[ -n $sha ]] || {
+    echo "the signed lists give no SHA-256 for $name $version" >&2
+    exit 1
+  }
+  echo "$name $version $sha"
+done <"$apt/plan" >"$apt/lock"
+apt-get install --print-uris -q -y $wanted | awk -F "'" 'NF > 2 { print $3 }' | awk '{ n++; bytes += $2 } END { print n + 0, bytes + 0 }' >"$apt/need"
+read -r count bytes <"$apt/need"
+echo "The image needs $(wc -l <"$apt/lock") packages; $count of them aren't in the mirror yet, $((bytes / 1000000)) MB to download"
+((bytes <= LIMIT * 1000000)) || {
+  echo "That's over the limit of $LIMIT MB, so nothing was downloaded" >&2
+  exit 1
+}
+apt-get install --download-only -q -y $wanted
+shopt -s nullglob
+while read -r name version sha; do
+  debs=(/mirror/"${name}_${version//:/%3a}"_*.deb)
+  ((${#debs[@]} == 1)) || {
+    echo "the mirror holds ${#debs[@]} files for $name $version, where it should hold one" >&2
+    exit 1
+  }
+  [[ $(sha256sum <"${debs[0]}" | cut -d ' ' -f 1) == "$sha" ]] || {
+    rm -f "${debs[0]}"
+    echo "${debs[0]#/mirror/} in the mirror didn't match the signed lists, so it was removed and nothing was locked" >&2
+    exit 1
+  }
+done <"$apt/lock"
+mv "$apt/lock" /recipe/image.lock.new
+mv /recipe/image.lock.new /recipe/image.lock
+echo "Locked $(wc -l </recipe/image.lock) packages in image.lock"
+EOF

@@ -13,11 +13,11 @@ list="$here/releases/$name.toml"
   echo "there's no $list" >&2
   exit 1
 }
-key="$(awk '!/^[[:space:]]*(#|$)/ { for (i = 1; i < NF; i++) if ($i ~ /^(ssh-|ecdsa-|sk-)/) { print $i " " $(i + 1); exit } }' "$here/release-signers")"
-[[ -n $key ]] || {
-  echo "$here/release-signers holds no release key yet: add its public half as release namespaces=\"git\" ssh-ed25519 …" >&2
-  exit 1
-}
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+keys="$("$here/signers" "$scratch/release-signers")"
+read -r signer _ type blob _ <"$scratch/release-signers"
+key="$type $blob"
 lines="$(sed -nE 's/^([a-z0-9][a-z0-9-]*) *= *"(v[0-9][^"]*)" *$/\1 \2/p' "$list")"
 [[ -n $lines ]] || {
   echo "$list names no repository with a version tag" >&2
@@ -44,7 +44,8 @@ done <<<"$lines"
   echo "Every tag $name names exists"
   exit 0
 }
-printf 'Sign these tags with the release key in your agent? [y/N] '
+printf '%s\n' "$keys"
+printf 'Sign these tags with the release key %s, in your agent? [y/N] ' "$signer"
 read -r answer || answer=""
 [[ $answer == [yY]* ]] || {
   echo "Nothing was tagged"

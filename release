@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+here="$(cd "$(dirname "$0")" && pwd)"
+name="${1:-}"
+repos="${SOLANUM_REPOS:-$(dirname "$here")}"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+[[ -n $name ]] || {
+  echo "usage: release NAME" >&2
+  exit 1
+}
+list="$here/releases/$name.toml"
+[[ -f $list ]] || {
+  echo "there's no $list" >&2
+  exit 1
+}
+bad="$(grep -nvE '^[[:space:]]*(#.*)?$|^[a-z0-9][a-z0-9-]* *= *"[^"]+" *$' "$list" || true)"
+[[ -z $bad ]] || {
+  printf '%s has lines that are neither REPOSITORY = "TAG" nor a comment:\n%s\n' "$list" "$bad" >&2
+  exit 1
+}
+lines="$(sed -nE 's/^([a-z0-9][a-z0-9-]*) *= *"([^"]+)" *$/\1 \2/p' "$list")"
+[[ -n $lines ]] || {
+  echo "$list names no repository" >&2
+  exit 1
+}
+twice="$(cut -d ' ' -f 1 <<<"$lines" | sort | uniq -d)"
+[[ -z $twice ]] || {
+  echo "$list names $twice more than once" >&2
+  exit 1
+}
+while read -r repo tag; do
+  [[ $tag == v[0-9]* ]] || {
+    echo "$repo's $tag isn't a version tag like v1.2.0, and a release takes only those" >&2
+    exit 1
+  }
+done <<<"$lines"
+mkdir -p "$folder/pool" "$folder/releases"
+stage="$(mktemp -d "$folder/.release.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+while read -r repo tag; do
+  echo "Building $repo $tag"
+  "$here/build" "$repos/$repo" "$tag" "$stage/$repo" </dev/null || {
+    echo "$repo $tag stopped the release $name, so nothing went into $folder" >&2
+    exit 1
+  }
+done <<<"$lines"
+debs=("$stage"/*/*.deb)
+((${#debs[@]})) || {
+  echo "the release $name built no package" >&2
+  exit 1
+}
+twice="$(for deb in "${debs[@]}"; do basename "$deb"; done | cut -d _ -f 1 | sort | uniq -d)"
+[[ -z $twice ]] || {
+  echo "more than one repository builds $twice" >&2
+  exit 1
+}
+for deb in "${debs[@]}"; do
+  file="${deb##*/}"
+  package="${file%%_*}"
+  [[ $package == solanum || $package == solanum-* ]] || {
+    echo "$file isn't named solanum or solanum-…, so it isn't one of Solanum's packages" >&2
+    exit 1
+  }
+  path="pool/main/${package:0:1}/$package/$file"
+  [[ ! -e $folder/$path ]] || cmp -s "$deb" "$folder/$path" || {
+    echo "$path is in the pool already with other contents, and a version is built only once" >&2
+    exit 1
+  }
+done
+new=0
+paths=""
+for deb in "${debs[@]}"; do
+  file="${deb##*/}"
+  package="${file%%_*}"
+  path="pool/main/${package:0:1}/$package/$file"
+  paths="$paths$path"$'\n'
+  [[ ! -e $folder/$path ]] || continue
+  mkdir -p "$(dirname "$folder/$path")"
+  mv "$deb" "$folder/$path"
+  new=$((new + 1))
+done
+printf '%s' "$paths" | LC_ALL=C sort >"$stage/list"
+mv "$stage/list" "$folder/releases/$name"
+echo "Released $name: $new new of ${#debs[@]} in $folder/pool"

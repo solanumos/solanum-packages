@@ -78,6 +78,7 @@ awk -v suite="$suite" '
     }
   }
 ' "$published" "$scratch/Packages"
+"$here/signers"
 printf 'Sign %s with the repository'\''s key %s? [y/N] ' "$suite" "$fingerprint"
 read -r answer || answer=""
 [[ $answer == [yY]* ]] || {

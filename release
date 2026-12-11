@@ -51,6 +51,15 @@ debs=("$stage"/*/*.deb)
   echo "the release $name built no package" >&2
   exit 1
 }
+tags="$(docker run --rm --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$stage:/stage:ro" \
+  solanum-suite timeout 120 bash -c 'cd /stage && for deb in */*.deb; do echo "${deb%%/*} ${deb##*/} $(dpkg-deb -f "$deb" Git-Tag)"; done')"
+while read -r repo file built; do
+  wanted="$(awk -v repo="$repo" '$1 == repo { print $2 }' <<<"$lines")"
+  [[ $built == "$wanted" ]] || {
+    echo "$file carries the tag ${built:-none}, where the release $name asks $repo for $wanted, so nothing went into $folder" >&2
+    exit 1
+  }
+done <<<"$tags"
 twice="$(for deb in "${debs[@]}"; do basename "$deb"; done | cut -d _ -f 1 | sort | uniq -d)"
 [[ -z $twice ]] || {
   echo "more than one repository builds $twice" >&2

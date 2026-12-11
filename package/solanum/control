@@ -1,0 +1,12 @@
+Package: solanum
+Architecture: all
+Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
+Depends: solanum-desktop, solanum-audio, solanum-auth, solanum-bar, solanum-clipboard, solanum-idle, solanum-launcher, solanum-lock, solanum-network, solanum-notifications, solanum-screenshot, solanum-terminal, solanum-repository
+Section: metapackages
+Priority: optional
+Homepage: https://github.com/solanumos/solanum-packages
+Description: Solanum, the whole desktop
+ Sway set up as Solanum, with its bar, launcher, notifications, lock and login
+ screens, idle times, screenshots, clipboard history, terminal, sound,
+ passwords, network and Bluetooth, and Solanum's own source of updates.
+ Installing it on Debian 13 gives the desktop.

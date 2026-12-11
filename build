@@ -36,11 +36,11 @@ bare() {
 }
 signed() {
   local said
-  grep -qs '^[^#[:space:]]' "$here/release-signers" || {
-    echo "$here/release-signers holds no release key yet, so $3 isn't built" >&2
+  [[ -f $scratch/release-signers ]] || "$here/signers" "$scratch/release-signers" >/dev/null || {
+    echo "so $3 in $1 isn't built" >&2
     exit 1
   }
-  if ! said="$(bare "$2" -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$here/release-signers" \
+  if ! said="$(bare "$2" -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$scratch/release-signers" \
     -c gpg.openpgp.program=false -c gpg.x509.program=false verify-tag "refs/tags/$3" 2>&1)"; then
     printf '%s\n' "$said" >&2
     echo "$3 in $1 isn't signed with a key in release-signers, so it isn't built" >&2

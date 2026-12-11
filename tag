@@ -23,6 +23,19 @@ lines="$(sed -nE 's/^([a-z0-9][a-z0-9-]*) *= *"(v[0-9][^"]*)" *$/\1 \2/p' "$list
   echo "$list names no repository with a version tag" >&2
   exit 1
 }
+now="$(date +%s)"
+ago() {
+  local seconds=$((now - $1))
+  if ((seconds < 120)); then
+    echo "under 2 minutes ago"
+  elif ((seconds < 7200)); then
+    echo "$((seconds / 60)) minutes ago"
+  elif ((seconds < 172800)); then
+    echo "$((seconds / 3600)) hours ago"
+  else
+    echo "$((seconds / 86400)) days ago"
+  fi
+}
 todo=""
 while read -r repo version; do
   [[ -d $repos/$repo ]] || {
@@ -37,7 +50,21 @@ while read -r repo version; do
     echo "$repos/$repo has no main branch to tag" >&2
     exit 1
   }
-  echo "$repo $version on main: $(git -C "$repos/$repo" log -1 --format='%h %s' "$commit")"
+  origin="$(git -C "$repos/$repo" rev-parse -q --verify "refs/remotes/origin/main^{commit}")" || {
+    echo "$repos/$repo has no origin/main to check its main against" >&2
+    exit 1
+  }
+  [[ $commit == "$origin" ]] || {
+    echo "$repo's main isn't origin/main, so bring it level with origin before tagging" >&2
+    exit 1
+  }
+  fetched="$(git -C "$repos/$repo" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
+  if [[ -f $fetched ]]; then
+    fetched="origin fetched $(ago "$(date -r "$fetched" +%s)")"
+  else
+    fetched="origin never fetched"
+  fi
+  echo "$repo $version on main: $(git -C "$repos/$repo" log -1 --format='%h %s, committed %cs' "$commit"); $fetched"
   todo="$todo$repo $version $commit"$'\n'
 done <<<"$lines"
 [[ -n $todo ]] || {

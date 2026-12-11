@@ -2,10 +2,9 @@
 set -euo pipefail
 shopt -s nullglob
 
-src=/tmp/src
-mkdir -p "$src"
-tar -x -C "$src"
-cd "$src"
+cd /tmp
+tar -x -i
+cd src
 controls=(package/control)
 [[ -f package/control ]] || controls=(package/*/control)
 ((${#controls[@]})) || {

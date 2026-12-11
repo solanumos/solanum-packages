@@ -8,6 +8,7 @@ out="${3:-.}"
 image="${SOLANUM_IMAGE:-solanum-suite}"
 cache="${SOLANUM_CACHE-$HOME/Developer/solanum-work/cache}"
 limit=300
+release=""
 [[ -n $repo && -n $tag ]] || {
   echo "usage: build REPO TAG [FOLDER]" >&2
   exit 1
@@ -40,6 +41,7 @@ commit="$(git -C "$repo" rev-parse -q --verify "$tag^{commit}")" || {
 }
 if [[ $tag == v[0-9]* ]] && git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   signed "$repo" "$tag"
+  release="$tag"
   commit="$(git -C "$repo" rev-parse "refs/tags/$tag^{commit}")"
   version="$(printf '%s' "${tag#v}" | tr - '~')"
   cache=""
@@ -65,6 +67,7 @@ if git -C "$repo" cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
       echo "package/common names $wanted, but $clone has no such tag" >&2
       exit 1
     }
+    [[ -z $release ]] || signed "$clone" "$wanted"
   fi
 fi
 {

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+suite="${1:-chert-next}"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+key="$here/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
+[[ $suite =~ ^[a-z]+(-next)?$ ]] || {
+  echo "usage: check [SUITE], where SUITE is chert-next if not given" >&2
+  exit 1
+}
+[[ -f $key ]] || {
+  echo "there's no repository key in $key yet" >&2
+  exit 1
+}
+[[ -f $folder/dists/$suite/Release ]] || {
+  echo "$folder has no suite $suite yet, so index a release into it first" >&2
+  exit 1
+}
+docker run --rm -i --network none --pull never --platform linux/amd64 \
+  -v "$folder:/repository:ro" -v "$key:/check/solanum.asc:ro" -e SUITE="$suite" \
+  solanum-suite timeout 900 bash -s <<'EOF'
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+update() {
+  apt-get update -q --error-on=any -o Dir::Etc::sourcelist="$1" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
+}
+printf 'Types: deb\nURIs: file:/repository\nSuites: %s\nComponents: main\nSigned-By: /check/solanum.asc\n' "$SUITE" >/etc/apt/sources.list.d/check.sources
+update /etc/apt/sources.list.d/check.sources
+apt-get install -q -y --no-install-recommends solanum
+cmp -s /check/solanum.asc /usr/share/keyrings/solanum.asc || {
+  echo "solanum-repository holds another key than the one $SUITE was checked with" >&2
+  exit 1
+}
+rm /etc/apt/sources.list.d/check.sources
+sed -i "s|^URIs:.*|URIs: file:/repository|; s|^Suites:.*|Suites: $SUITE|" /etc/apt/sources.list.d/solanum.sources
+update /etc/apt/sources.list.d/solanum.sources
+packages="/repository/dists/$SUITE/main/binary-amd64/Packages"
+names="$(awk '/^Package:/ { print $2 }' "$packages")"
+left="$(apt-cache policy $names | awk -v packages="$packages" '
+  BEGIN {
+    while ((getline line <packages) > 0) {
+      if (line ~ /^Package: /) package = substr(line, 10)
+      if (line ~ /^Version: /) ours[package " " substr(line, 10)] = 1
+    }
+  }
+  /^[^ ]/ { name = $1; sub(/:$/, "", name); next }
+  ($1 == "***" && NF == 3) || (NF == 2 && $1 !~ /:$/ && $2 ~ /^-?[0-9]+$/) {
+    if ((name " " $(NF - 1)) in ours && $NF < 0) print name
+  }
+' | tr '\n' ' ')"
+[[ -z $left ]] || {
+  echo "solanum-repository's pin leaves out $(wc -w <<<"$left") of $SUITE's packages: ${left% }" >&2
+  exit 1
+}
+echo "$SUITE: apt installed solanum $(dpkg-query -W -f '${Version}' solanum) with only the repository's key, and its pin takes all $(wc -w <<<"$names") packages"
+EOF

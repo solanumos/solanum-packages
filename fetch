@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+repos="${SOLANUM_REPOS:-$(dirname "$here")}"
 recipe="${1:-}"
 mirror="${2:-}"
 limit="${3:-3000}"
@@ -17,6 +19,14 @@ mkdir -p "$mirror"
 mirror="$(cd "$mirror" && pwd)"
 network=none
 mounts=(-v "$recipe:/recipe" -v "$mirror:/mirror")
+for pin in "$here/package/solanum-repository/files/etc/apt/preferences.d/solanum" \
+  "$repos/solanum-os/package/solanum-system/files/etc/apt/preferences.d/solanum-backports"; do
+  [[ -f $pin ]] || {
+    echo "fetch takes the image's pins from the packages that ship them, and there's no $pin" >&2
+    exit 1
+  }
+  mounts+=(-v "$pin:/pins/${pin##*/}:ro")
+done
 while read -r field value; do
   case $field in
   URIs:)
@@ -55,8 +65,8 @@ Dir::Etc::main "/dev/null";
 Dir::Etc::parts "$apt/none";
 Dir::Etc::sourcelist "$apt/image.sources";
 Dir::Etc::sourceparts "$apt/none";
-Dir::Etc::preferences "/recipe/preferences";
-Dir::Etc::preferencesparts "$apt/none";
+Dir::Etc::preferences "$apt/none/preferences";
+Dir::Etc::preferencesparts "/pins";
 Dir::Etc::trusted "$apt/none/trusted.gpg";
 Dir::Etc::trustedparts "$apt/none";
 Acquire::Languages "none";

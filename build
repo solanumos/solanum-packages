@@ -97,6 +97,7 @@ fi
   bare repo.git archive --format=tar --prefix=src/ "$commit"
   [[ -z $common ]] || bare common.git archive --format=tar --prefix=solanum-common/ "$common"
 } | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+  ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
   -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e HOME=/tmp \
   -e SOURCE_DATE_EPOCH="$(bare repo.git log -1 --format=%ct "$commit")" \
   "${mounts[@]}" "$image" timeout "$limit" bash /tools/inside

@@ -19,8 +19,14 @@ replace-with = "debian"
 
 [source.debian]
 directory = "/usr/share/cargo/registry"
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+strip = true
 EOF
-  CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target cargo build --release --locked --offline --config /tmp/cargo.toml
+  CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target RUSTFLAGS=--remap-path-prefix=/tmp=/build \
+    cargo build --release --locked --offline --config /tmp/cargo.toml
   install -D -m 644 /dev/null /tmp/debian/control
 fi
 for control in "${controls[@]}"; do

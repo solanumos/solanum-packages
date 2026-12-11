@@ -26,6 +26,10 @@ while read -r path; do
     echo "releases/$NAME names $path, which isn't in the pool" >&2
     exit 1
   }
+  [[ -n $(dpkg-deb -f "$path" Git-Tag) ]] || {
+    echo "$path has no Git-Tag, so it wasn't built from a signed tag, and nothing was indexed" >&2
+    exit 1
+  }
   apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false packages "$path"
   stamp="$(head -c 36 "$path" | tail -c 12 | tr -d ' ')"
   ((stamp <= newest)) || newest="$stamp"

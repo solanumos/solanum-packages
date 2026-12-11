@@ -2,6 +2,6 @@ Package: *
 Pin: release o=Solanum
 Pin-Priority: -1
 
-Package: solanum solanum-audio solanum-auth solanum-bar solanum-clipboard solanum-desktop solanum-idle solanum-launcher solanum-lock solanum-network solanum-notifications solanum-repository solanum-screenshot solanum-system solanum-terminal
+Package: solanum solanum-*
 Pin: release o=Solanum
 Pin-Priority: 500

@@ -60,7 +60,6 @@ Dir::Etc::preferencesparts "$apt/none";
 Dir::Etc::trusted "$apt/none/trusted.gpg";
 Dir::Etc::trustedparts "$apt/none";
 Acquire::Languages "none";
-Acquire::Check-Valid-Until "false";
 APT::Install-Recommends "true";
 CONF
 export APT_CONFIG="$apt/apt.conf"

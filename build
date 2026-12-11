@@ -83,7 +83,8 @@ if bare repo.git cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
     mounts+=(-v "$cache:/tmp/target")
   fi
   if wanted="$(bare repo.git cat-file blob "$commit:package/common" 2>/dev/null)"; then
-    library="$(dirname "$top")/solanum-common"
+    gitdir="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)"
+    library="$(dirname "${gitdir%/.git}")/solanum-common"
     clone "$library" common.git
     common="$(bare common.git rev-parse -q --verify "refs/tags/$wanted^{commit}")" || {
       echo "package/common names $wanted, but $library has no such tag" >&2

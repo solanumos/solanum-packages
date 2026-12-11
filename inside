@@ -21,6 +21,7 @@ replace-with = "debian"
 directory = "/usr/share/cargo/registry"
 EOF
   CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target cargo build --release --locked --offline --config /tmp/cargo.toml
+  install -D -m 644 /dev/null /tmp/debian/control
 fi
 for control in "${controls[@]}"; do
   folder="${control%/control}"
@@ -48,6 +49,8 @@ for control in "${controls[@]}"; do
     }
     install -D -m 755 "/tmp/target/release/${path##*/}" "$pkg$path"
   done
+  shlibs=""
+  ((${#binaries[@]} == 0)) || shlibs="$(cd /tmp && dpkg-shlibdeps -O "${binaries[@]/#/debian/$package}")"
   mkdir -p "$pkg/usr/share/doc/$package"
   cat LICENSE >"$pkg/usr/share/doc/$package/copyright"
   [[ ! -f THIRD-PARTY-LICENSES ]] || cat THIRD-PARTY-LICENSES >>"$pkg/usr/share/doc/$package/copyright"
@@ -62,8 +65,18 @@ for control in "${controls[@]}"; do
     [[ -s $pkg/DEBIAN/conffiles ]] || rm "$pkg/DEBIAN/conffiles"
   fi
   size="$(du -sk --exclude=DEBIAN "$pkg" | cut -f1)"
-  awk -v version="$VERSION" -v size="$size" '
+  awk -v version="$VERSION" -v size="$size" -v arch="$(dpkg --print-architecture)" -v shlibs="${shlibs#shlibs:Depends=}" '
     /^(Version|Installed-Size):/ { next }
+    /^Architecture: *any *$/ { $0 = "Architecture: " arch }
+    index($0, "${shlibs:Depends}") {
+      while ((at = index($0, "${shlibs:Depends}")))
+        $0 = substr($0, 1, at - 1) shlibs substr($0, at + 17)
+      gsub(/,[ \t]*,/, ",")
+      sub(/:[ \t]*,/, ":")
+      sub(/,[ \t]*$/, "")
+      if ($0 ~ /^[^:]*:[ \t]*$/)
+        next
+    }
     { print }
     /^Package:/ { print "Version: " version; print "Installed-Size: " size }
   ' "$control" >"$pkg/DEBIAN/control"

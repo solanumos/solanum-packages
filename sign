@@ -51,21 +51,25 @@ else
   echo "The packages of $suite, which was never published:"
 fi
 awk -v suite="$suite" '
-  FILENAME != ARGV[2] && /^Package: / { name = $2 }
+  FILENAME != ARGV[2] && /^Package: / { name = $2; version = "" }
   FILENAME != ARGV[2] && /^Version: / {
     if (!(name in was)) old[++olds] = name
     was[name] = name in was ? was[name] ", " $2 : $2
     published[name " " $2] = 1
+    version = $2
   }
+  FILENAME != ARGV[2] && /^SHA256: / { before[name " " version] = $2 }
   FILENAME == ARGV[2] && /^Package: / { names[++news] = $2 }
   FILENAME == ARGV[2] && /^Version: / { versions[news] = $2 }
   FILENAME == ARGV[2] && /^Git-Tag: / { tags[news] = $2 }
+  FILENAME == ARGV[2] && /^SHA256: / { sums[news] = $2 }
   END {
     for (i = 1; i <= news; i++) {
       both = names[i] " " versions[i]
       line = "  " both " from " (tags[i] != "" ? tags[i] : "no tag")
       if (!(names[i] in was)) line = line ", new"
       else if (!(both in published)) line = line ", was " was[names[i]]
+      else if (before[both] != sums[i]) line = line ", other contents"
       print line
       if (tags[i] == "") untagged = untagged (untagged == "" ? " " : ", ") both
       kept[names[i]] = 1

@@ -73,22 +73,15 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 mounts=(-v "$here:/tools:ro" -v "$out:/out")
 common=""
+folder=""
 if bare repo.git cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
   image=solanum-rust
   limit=3600
   top="$(cd "$repo" && pwd)"
   if [[ -n $cache ]]; then
-    name="$(basename "$top")"
-    folder="$name-$(docker image inspect -f '{{.Id}}' "$image" | cut -c8-19)"
-    if [[ ! -d $cache/$folder ]]; then
-      for old in "$cache/$name"-*; do
-        [[ ${old#"$cache/$name-"} =~ ^[0-9a-f]{12}$ ]] || continue
-        rm -rf "$old"
-      done
-    fi
-    cache="$cache/$folder"
-    mkdir -p "$cache"
-    mounts+=(-v "$cache:/tmp/target")
+    folder="$(basename "$top")-$(docker image inspect -f '{{.Id}}' "$image" | cut -c8-19)"
+    mkdir -p "$cache/$folder"
+    mounts+=(-v "$cache:/tmp/caches" -v "$cache/$folder:/tmp/target")
   fi
   if wanted="$(bare repo.git cat-file blob "$commit:package/common" 2>/dev/null)"; then
     gitdir="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)"
@@ -107,6 +100,7 @@ fi
 } | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
   ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
   -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e HOME=/tmp \
+  -e FOLDER="$folder" \
   -e SOURCE_DATE_EPOCH="$(bare repo.git log -1 --format=%ct "$commit")" \
   "${mounts[@]}" "$image" timeout "$limit" bash /tools/inside
 echo "Built $version from $tag, commit $commit, into $out"

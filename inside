@@ -6,6 +6,10 @@ cd /tmp
 if [[ -d /tmp/target ]]; then
   exec 9>>/tmp/target/.lock
   flock 9
+  for old in "/tmp/caches/${FOLDER%-*}"-*; do
+    [[ -d $old && ${old##*/} != "$FOLDER" && ${old#"/tmp/caches/${FOLDER%-*}-"} =~ ^[0-9a-f]{12}$ ]] || continue
+    flock -n "$old/.lock" rm -rf "$old" || true
+  done
 fi
 tar -x -i -m
 cd src

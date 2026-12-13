@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+suite="${1:-}"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+key="$here/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
+dir="$folder/dists/$suite"
+[[ $suite =~ ^[a-z]+(-next)?$ ]] || {
+  echo "usage: sign SUITE, such as chert-next" >&2
+  exit 1
+}
+for command in gpg gpgv; do
+  command -v "$command" >/dev/null || {
+    echo "sign needs $command, from GnuPG" >&2
+    exit 1
+  }
+done
+[[ -f $key ]] || {
+  echo "there's no repository key in $key yet: make one with gpg, and put its public half there" >&2
+  exit 1
+}
+fingerprint="$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" && !fpr { fpr = $10 } END { print fpr }')"
+[[ -n $fingerprint ]] || {
+  echo "$key holds no OpenPGP key" >&2
+  exit 1
+}
+[[ -f $dir/Release ]] || {
+  echo "$folder has no suite $suite, so index a release into it first" >&2
+  exit 1
+}
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+gpg --dearmor <"$key" >"$scratch/keyring"
+if [[ -f $dir/InRelease ]] && gpgv --keyring "$scratch/keyring" --output "$scratch/signed" "$dir/InRelease" 2>/dev/null &&
+  cmp -s "$scratch/signed" "$dir/Release"; then
+  echo "$suite is signed already"
+  exit 0
+fi
+cp "$dir/Release" "$scratch/Release"
+cp "$dir/main/binary-amd64/Packages" "$scratch/Packages" 2>/dev/null || : >"$scratch/Packages"
+[[ $(awk '/^ / { print $1, $3 }' "$scratch/Release") == "$(shasum -a 256 <"$scratch/Packages" | cut -d ' ' -f 1) main/binary-amd64/Packages" ]] || {
+  echo "$suite's Release doesn't name its Packages alone, as index writes it, so it isn't signed" >&2
+  exit 1
+}
+published="$folder/.published/$suite/main/binary-amd64/Packages"
+if [[ -f $published ]]; then
+  echo "The packages of $suite, against the $suite published last:"
+else
+  published=/dev/null
+  echo "The packages of $suite, which was never published:"
+fi
+awk -v suite="$suite" '
+  FILENAME != ARGV[2] && /^Package: / { name = $2 }
+  FILENAME != ARGV[2] && /^Version: / {
+    if (!(name in was)) old[++olds] = name
+    was[name] = name in was ? was[name] ", " $2 : $2
+    published[name " " $2] = 1
+  }
+  FILENAME == ARGV[2] && /^Package: / { names[++news] = $2 }
+  FILENAME == ARGV[2] && /^Version: / { versions[news] = $2 }
+  FILENAME == ARGV[2] && /^Git-Tag: / { tags[news] = $2 }
+  END {
+    for (i = 1; i <= news; i++) {
+      both = names[i] " " versions[i]
+      line = "  " both " from " (tags[i] != "" ? tags[i] : "no tag")
+      if (!(names[i] in was)) line = line ", new"
+      else if (!(both in published)) line = line ", was " was[names[i]]
+      print line
+      if (tags[i] == "") untagged = untagged (untagged == "" ? " " : ", ") both
+      kept[names[i]] = 1
+    }
+    for (i = 1; i <= olds; i++) if (!(old[i] in kept)) print "  " old[i] " " was[old[i]] ", gone"
+    fflush()
+    if (untagged != "") {
+      print "These have no Git-Tag, so they weren'\''t built from a signed tag, and " suite " isn'\''t signed:" untagged >"/dev/stderr"
+      exit 1
+    }
+  }
+' "$published" "$scratch/Packages"
+"$here/signers"
+printf 'Sign %s with the repository'\''s key %s? [y/N] ' "$suite" "$fingerprint"
+read -r answer || answer=""
+[[ $answer == [yY]* ]] || {
+  echo "Nothing was signed"
+  exit 1
+}
+gpg --local-user "$fingerprint" --digest-algo SHA512 --clearsign --output "$scratch/InRelease" "$scratch/Release"
+gpgv --keyring "$scratch/keyring" "$scratch/InRelease" 2>/dev/null || {
+  echo "the signature of $suite doesn't verify with $key, so it's left unsigned" >&2
+  exit 1
+}
+cmp -s "$scratch/Release" "$dir/Release" || {
+  echo "$suite's Release changed while you were asked, so it's left unsigned" >&2
+  exit 1
+}
+cp "$scratch/InRelease" "$dir/InRelease.new"
+mv "$dir/InRelease.new" "$dir/InRelease"
+echo "Signed $suite"

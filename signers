@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+signers="$(git -C "$here" show refs/heads/main:release-signers 2>/dev/null)" || {
+  echo "there's no release-signers on main in $here" >&2
+  exit 1
+}
+keys="$(grep -vE '^[[:space:]]*(#|$)' <<<"$signers" || true)"
+[[ -n $keys ]] || {
+  echo "release-signers on main in $here holds no release key yet: add its public half as release namespaces=\"git\" ssh-ed25519 …" >&2
+  exit 1
+}
+bad="$(grep -vE '^[A-Za-z0-9._@-]+ namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [^[:space:]].*)?$' <<<"$keys" || true)"
+[[ -z $bad ]] || {
+  printf 'release-signers on main in %s takes only lines of one plain name, namespaces="git" and one ssh-ed25519 key, and these are not:\n%s\n' "$here" "$bad" >&2
+  exit 1
+}
+[[ -z ${1:-} ]] || printf '%s\n' "$keys" >"$1"
+while read -r name _ _ key _; do
+  echo "Release key $name: SHA256:$(printf '%s' "$key" | openssl base64 -d -A | openssl dgst -sha256 -binary | openssl base64 -A | tr -d =)"
+done <<<"$keys"

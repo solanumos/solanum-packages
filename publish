@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+key="$here/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
+target="${1:-}"
+[[ -n $target ]] || {
+  echo "usage: publish FOLDER, or HOST:FOLDER" >&2
+  exit 1
+}
+for command in gpg gpgv rsync; do
+  command -v "$command" >/dev/null || {
+    echo "publish needs $command" >&2
+    exit 1
+  }
+done
+[[ -f $key ]] || {
+  echo "there's no repository key in $key yet" >&2
+  exit 1
+}
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+gpg --dearmor <"$key" >"$scratch/keyring"
+: >"$scratch/files"
+suites=""
+for release in "$folder"/dists/*/Release; do
+  [[ -f $release ]] || continue
+  dir="$(dirname "$release")"
+  suite="${dir##*/}"
+  packages="$dir/main/binary-amd64/Packages"
+  [[ -f $dir/InRelease ]] || {
+    echo "$suite isn't signed, so sign comes first" >&2
+    exit 1
+  }
+  gpgv --keyring "$scratch/keyring" --output "$scratch/$suite" "$dir/InRelease" 2>/dev/null || {
+    echo "$suite's InRelease isn't signed with $key, so nothing was sent" >&2
+    exit 1
+  }
+  cmp -s "$scratch/$suite" "$release" || {
+    echo "$suite's signature is for another Release, so sign it again" >&2
+    exit 1
+  }
+  [[ -f $packages && $(awk '/^ / { print $1, $3 }' "$release") == "$(shasum -a 256 <"$packages" | cut -d ' ' -f 1) main/binary-amd64/Packages" ]] || {
+    echo "$suite's Packages isn't the one its Release names, so index and sign it again" >&2
+    exit 1
+  }
+  sed -n 's/^Filename: //p' "$packages" >>"$scratch/files"
+  suites="$suites $suite"
+done
+[[ -n $suites ]] || {
+  echo "$folder has no suite yet, so index a release first" >&2
+  exit 1
+}
+LC_ALL=C sort -u -o "$scratch/files" "$scratch/files"
+! grep -vqE '^pool/main/[a-z0-9]/[a-z0-9][a-z0-9.+-]*/[^/]+\.deb$' "$scratch/files" || {
+  echo "a suite names a file outside the pool, so nothing was sent" >&2
+  exit 1
+}
+[[ $target == *:* ]] || mkdir -p "$target"
+rsync -rlpt --files-from="$scratch/files" "$folder/" "$target/"
+rsync -rlpt --delete --exclude '.*' "$folder/dists" "$target/"
+mkdir -p "$folder/.published"
+for suite in $suites; do
+  rm -rf "$folder/.published/$suite"
+  cp -R "$folder/dists/$suite" "$folder/.published/$suite"
+done
+echo "Published $(wc -l <"$scratch/files" | tr -d ' ') packages and the suites${suites} to $target"

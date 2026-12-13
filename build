@@ -8,29 +8,72 @@ out="${3:-.}"
 image="${SOLANUM_IMAGE:-solanum-suite}"
 cache="${SOLANUM_CACHE-$HOME/Developer/solanum-work/cache}"
 limit=300
+release=""
 [[ -n $repo && -n $tag ]] || {
   echo "usage: build REPO TAG [FOLDER]" >&2
   exit 1
 }
-[[ -z $(git -C "$here" status --porcelain) ]] || {
+changes="$(git -C "$here" status --porcelain)" || {
+  echo "build can't tell whether its tools in $here are committed, so it stops" >&2
+  exit 1
+}
+[[ -z $changes ]] || {
   echo "build uses its tools and theme as committed, so commit the changes in $here first" >&2
   exit 1
 }
-commit="$(git -C "$repo" rev-parse -q --verify "$tag^{commit}")" || {
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/solanum-build.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+clone() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git clone -q --bare --no-local "$1" "$scratch/$2" || {
+    echo "build couldn't clone $1" >&2
+    exit 1
+  }
+}
+bare() {
+  local folder="$scratch/$1"
+  shift
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$folder" "$@"
+}
+signed() {
+  local said
+  [[ -f $scratch/release-signers ]] || "$here/signers" "$scratch/release-signers" >/dev/null || {
+    echo "so $3 in $1 isn't built" >&2
+    exit 1
+  }
+  if ! said="$(bare "$2" -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$scratch/release-signers" \
+    -c gpg.openpgp.program=false -c gpg.x509.program=false verify-tag "refs/tags/$3" 2>&1)"; then
+    printf '%s\n' "$said" >&2
+    echo "$3 in $1 isn't signed with a key in release-signers, so it isn't built" >&2
+    exit 1
+  fi
+  [[ $(bare "$2" cat-file tag "refs/tags/$3" | sed -n '/^$/q; s/^tag //p') == "$3" ]] || {
+    echo "$3 in $1 was signed as another tag, so it isn't built" >&2
+    exit 1
+  }
+}
+clone "$repo" repo.git
+commit="$(bare repo.git rev-parse -q --verify "$tag^{commit}")" || {
   echo "there's no $tag in $repo" >&2
   exit 1
 }
-if [[ $tag == v[0-9]* ]] && git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+if [[ $tag == v[0-9]* ]]; then
+  bare repo.git rev-parse -q --verify "refs/tags/$tag" >/dev/null || {
+    echo "there's no tag $tag in $repo, and a name like a version is built only from its signed tag" >&2
+    exit 1
+  }
+  signed "$repo" repo.git "$tag"
+  release="$tag"
+  commit="$(bare repo.git rev-parse "refs/tags/$tag^{commit}")"
   version="$(printf '%s' "${tag#v}" | tr - '~')"
   cache=""
 else
-  version="0~$(TZ=UTC git -C "$repo" log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd "$commit").$(git -C "$repo" rev-parse --short "$commit")"
+  version="0~$(TZ=UTC bare repo.git log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd "$commit").$(bare repo.git rev-parse --short "$commit")"
 fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 mounts=(-v "$here:/tools:ro" -v "$out:/out")
 common=""
-if git -C "$repo" cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
+if bare repo.git cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
   image=solanum-rust
   limit=3600
   top="$(cd "$repo" && pwd)"
@@ -39,19 +82,21 @@ if git -C "$repo" cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
     mkdir -p "$cache"
     mounts+=(-v "$cache:/tmp/target")
   fi
-  if wanted="$(git -C "$repo" cat-file blob "$commit:package/common" 2>/dev/null)"; then
-    clone="$(dirname "$top")/solanum-common"
-    common="$(git -C "$clone" rev-parse -q --verify "refs/tags/$wanted^{commit}")" || {
-      echo "package/common names $wanted, but $clone has no such tag" >&2
+  if wanted="$(bare repo.git cat-file blob "$commit:package/common" 2>/dev/null)"; then
+    library="$(dirname "$top")/solanum-common"
+    clone "$library" common.git
+    common="$(bare common.git rev-parse -q --verify "refs/tags/$wanted^{commit}")" || {
+      echo "package/common names $wanted, but $library has no such tag" >&2
       exit 1
     }
+    [[ -z $release ]] || signed "$library" common.git "$wanted"
   fi
 fi
 {
-  git -C "$repo" archive --format=tar --prefix=src/ "$commit"
-  [[ -z $common ]] || git -C "$clone" archive --format=tar --prefix=solanum-common/ "$common"
+  bare repo.git archive --format=tar --prefix=src/ "$commit"
+  [[ -z $common ]] || bare common.git archive --format=tar --prefix=solanum-common/ "$common"
 } | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
-  -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e HOME=/tmp \
-  -e SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$commit")" \
+  -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e HOME=/tmp \
+  -e SOURCE_DATE_EPOCH="$(bare repo.git log -1 --format=%ct "$commit")" \
   "${mounts[@]}" "$image" timeout "$limit" bash /tools/inside
 echo "Built $version from $tag, commit $commit, into $out"

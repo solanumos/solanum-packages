@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+name="${1:-}"
+suite="${2:-chert-next}"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+[[ -n $name && $suite =~ ^[a-z]+(-next)?$ ]] || {
+  echo "usage: index NAME [SUITE], where SUITE is chert-next if not given" >&2
+  exit 1
+}
+[[ -s $folder/releases/$name ]] || {
+  echo "$folder holds no release $name, so release $name comes first" >&2
+  exit 1
+}
+docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+  -v "$folder:/repository" -e NAME="$name" -e SUITE="$suite" -e HOME=/tmp \
+  solanum-suite timeout 600 bash -s <<'EOF'
+set -euo pipefail
+cd /repository
+work=".index-$SUITE"
+rm -rf "$work" ".old-$SUITE"
+mkdir -p "$work/main/binary-amd64" dists
+newest=0
+while read -r path; do
+  [[ -f $path ]] || {
+    echo "releases/$NAME names $path, which isn't in the pool" >&2
+    exit 1
+  }
+  [[ -n $(dpkg-deb -f "$path" Git-Tag) ]] || {
+    echo "$path has no Git-Tag, so it wasn't built from a signed tag, and nothing was indexed" >&2
+    exit 1
+  }
+  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false -o APT::FTPArchive::SHA512=false packages "$path"
+  stamp="$(head -c 36 "$path" | tail -c 12 | tr -d ' ')"
+  ((stamp <= newest)) || newest="$stamp"
+done <"releases/$NAME" >"$work/main/binary-amd64/Packages"
+if [[ -f dists/$SUITE/Release ]]; then
+  after="$(($(date -u -d "$(sed -n 's/^Date: //p' "dists/$SUITE/Release")" +%s) + 1))"
+  ((newest >= after)) || newest="$after"
+fi
+(
+  cd "$work"
+  apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false -o APT::FTPArchive::SHA512=false \
+    -o APT::FTPArchive::Release::Origin=Solanum -o APT::FTPArchive::Release::Label=Solanum \
+    -o APT::FTPArchive::Release::Suite="$SUITE" -o APT::FTPArchive::Release::Codename="$SUITE" \
+    -o APT::FTPArchive::Release::Architectures=amd64 -o APT::FTPArchive::Release::Components=main \
+    -o APT::FTPArchive::Release::Description="Solanum's packages" \
+    -o APT::FTPArchive::Release::Date="$(LC_ALL=C date -u -d "@$newest" '+%a, %d %b %Y %H:%M:%S +0000')" \
+    release . >/tmp/Release
+)
+mv /tmp/Release "$work/Release"
+[[ ! -e dists/$SUITE ]] || mv "dists/$SUITE" ".old-$SUITE"
+mv "$work" "dists/$SUITE"
+rm -rf ".old-$SUITE"
+EOF
+echo "Indexed $name as $suite in $folder/dists/$suite, dated $(sed -n 's/^Date: //p' "$folder/dists/$suite/Release"), unsigned"

@@ -1,0 +1,10 @@
+Package: solanum-repository
+Architecture: all
+Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
+Section: admin
+Priority: optional
+Homepage: https://github.com/solanumos/solanum-packages
+Description: Where Solanum's packages come from
+ Solanum's own apt repository as a source, the key its indexes are signed
+ with, and a pin that takes only Solanum's packages from it, at the same
+ priority as Debian's, so it can never replace one of Debian's.

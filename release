@@ -10,6 +10,19 @@ folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
   echo "usage: release NAME" >&2
   exit 1
 }
+branch="$(git -C "$here" symbolic-ref -q HEAD)" || branch=""
+[[ $branch == refs/heads/main ]] || {
+  echo "release builds with the tools and theme on main, so switch $here to main first" >&2
+  exit 1
+}
+origin="$(git -C "$here" rev-parse -q --verify "refs/remotes/origin/main^{commit}")" || {
+  echo "$here has no origin/main to check its main against" >&2
+  exit 1
+}
+[[ $(git -C "$here" rev-parse HEAD) == "$origin" ]] || {
+  echo "main in $here isn't origin/main, so bring it level with origin before releasing" >&2
+  exit 1
+}
 list="$here/releases/$name.toml"
 [[ -f $list ]] || {
   echo "there's no $list" >&2

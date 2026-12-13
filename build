@@ -78,7 +78,15 @@ if bare repo.git cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
   limit=3600
   top="$(cd "$repo" && pwd)"
   if [[ -n $cache ]]; then
-    cache="$cache/$(basename "$top")-$(docker image inspect -f '{{.Id}}' "$image" | cut -c8-19)"
+    name="$(basename "$top")"
+    folder="$name-$(docker image inspect -f '{{.Id}}' "$image" | cut -c8-19)"
+    if [[ ! -d $cache/$folder ]]; then
+      for old in "$cache/$name"-*; do
+        [[ ${old#"$cache/$name-"} =~ ^[0-9a-f]{12}$ ]] || continue
+        rm -rf "$old"
+      done
+    fi
+    cache="$cache/$folder"
     mkdir -p "$cache"
     mounts+=(-v "$cache:/tmp/target")
   fi

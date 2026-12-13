@@ -13,6 +13,7 @@ folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
   exit 1
 }
 docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+  ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
   -v "$folder:/repository" -e NAME="$name" -e SUITE="$suite" -e HOME=/tmp \
   solanum-suite timeout 600 bash -s <<'EOF'
 set -euo pipefail

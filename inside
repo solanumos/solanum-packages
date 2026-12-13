@@ -82,6 +82,7 @@ for control in "${controls[@]}"; do
     (cd "$pkg" && find etc -type f | sort | sed 's|^|/|') >"$pkg/DEBIAN/conffiles"
     [[ -s $pkg/DEBIAN/conffiles ]] || rm "$pkg/DEBIAN/conffiles"
   fi
+  (cd "$pkg" && find . \( -path ./DEBIAN -o -path ./etc \) -prune -o -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 -r md5sum) >"$pkg/DEBIAN/md5sums"
   size="$(du -sk --exclude=DEBIAN "$pkg" | cut -f1)"
   awk -v version="$VERSION" -v size="$size" -v arch="$(dpkg --print-architecture)" -v shlibs="${shlibs#shlibs:Depends=}" \
     -v commit="$COMMIT" -v release="$RELEASE" '

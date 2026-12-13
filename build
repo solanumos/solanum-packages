@@ -6,6 +6,8 @@ repo="${1:-}"
 tag="${2:-}"
 out="${3:-.}"
 image="${SOLANUM_IMAGE:-solanum-suite}"
+cache="${SOLANUM_CACHE-$HOME/Developer/solanum-work/cache}"
+limit=300
 [[ -n $repo && -n $tag ]] || {
   echo "usage: build REPO TAG [FOLDER]" >&2
   exit 1
@@ -20,14 +22,36 @@ commit="$(git -C "$repo" rev-parse -q --verify "$tag^{commit}")" || {
 }
 if [[ $tag == v[0-9]* ]] && git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   version="$(printf '%s' "${tag#v}" | tr - '~')"
+  cache=""
 else
   version="0~$(TZ=UTC git -C "$repo" log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd "$commit").$(git -C "$repo" rev-parse --short "$commit")"
 fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-git -C "$repo" archive --format=tar "$commit" |
-  docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
-    -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e HOME=/tmp \
-    -e SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$commit")" \
-    -v "$here:/tools:ro" -v "$out:/out" "$image" timeout 300 bash /tools/inside
+mounts=(-v "$here:/tools:ro" -v "$out:/out")
+common=""
+if git -C "$repo" cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
+  image=solanum-rust
+  limit=3600
+  top="$(cd "$repo" && pwd)"
+  if [[ -n $cache ]]; then
+    cache="$cache/$(basename "$top")-$(docker image inspect -f '{{.Id}}' "$image" | cut -c8-19)"
+    mkdir -p "$cache"
+    mounts+=(-v "$cache:/tmp/target")
+  fi
+  if wanted="$(git -C "$repo" cat-file blob "$commit:package/common" 2>/dev/null)"; then
+    clone="$(dirname "$top")/solanum-common"
+    common="$(git -C "$clone" rev-parse -q --verify "refs/tags/$wanted^{commit}")" || {
+      echo "package/common names $wanted, but $clone has no such tag" >&2
+      exit 1
+    }
+  fi
+fi
+{
+  git -C "$repo" archive --format=tar --prefix=src/ "$commit"
+  [[ -z $common ]] || git -C "$clone" archive --format=tar --prefix=solanum-common/ "$common"
+} | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+  -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e HOME=/tmp \
+  -e SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$commit")" \
+  "${mounts[@]}" "$image" timeout "$limit" bash /tools/inside
 echo "Built $version from $tag, commit $commit, into $out"

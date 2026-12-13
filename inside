@@ -1,43 +1,102 @@
 #!/usr/bin/env bash
 set -euo pipefail
+shopt -s nullglob
 
-src=/tmp/src
-pkg=/tmp/package
-mkdir -p "$src" "$pkg/DEBIAN"
-tar -x -C "$src"
-cd "$src"
-[[ -f package/control ]] || {
-  echo "there's no package/control in $REPO at $TAG" >&2
+cd /tmp
+tar -x -i -m
+cd src
+controls=(package/control)
+[[ -f package/control ]] || controls=(package/*/control)
+((${#controls[@]})) || {
+  echo "there's no package/control, nor package/NAME/control, in $REPO at $TAG" >&2
   exit 1
 }
-package="$(sed -n 's/^Package: *//p' package/control)"
-name="${package#solanum-}"
-[[ ! -d files ]] || cp -a files/. "$pkg/"
-if [[ -d templates ]]; then
-  while IFS= read -r -d '' template; do
-    file="${template#templates/}"
-    install -D -m 644 "$template" "$pkg/usr/share/solanum/templates/$name/$file"
-    mkdir -p "$(dirname "$pkg/usr/share/solanum/theme/$name/$file")"
-    /tools/fill /tools/theme.toml "$template" >"$pkg/usr/share/solanum/theme/$name/$file"
-  done < <(find templates -type f -print0)
+if [[ -f Cargo.toml ]]; then
+  cat >/tmp/cargo.toml <<'EOF'
+[source.crates-io]
+replace-with = "debian"
+
+[source.debian]
+directory = "/usr/share/cargo/registry"
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+strip = true
+EOF
+  mkdir -p /tmp/target
+  exec 9>>/tmp/target/.lock
+  flock 9
+  [[ ! -d /tmp/target/release ]] || find /tmp/target/release -maxdepth 1 -type f -delete
+  CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target RUSTFLAGS=--remap-path-prefix=/tmp=/build \
+    cargo build --release --locked --offline --config /tmp/cargo.toml
+  install -D -m 644 /dev/null /tmp/debian/control
 fi
-mkdir -p "$pkg/usr/share/doc/$package"
-cat LICENSE >"$pkg/usr/share/doc/$package/copyright"
-[[ ! -f THIRD-PARTY-LICENSES ]] || cat THIRD-PARTY-LICENSES >>"$pkg/usr/share/doc/$package/copyright"
-find "$pkg" -type d -exec chmod 755 {} +
-find "$pkg" -type f -perm /111 -exec chmod 755 {} +
-find "$pkg" -type f ! -perm /111 -exec chmod 644 {} +
-for script in preinst postinst prerm postrm; do
-  [[ ! -f package/$script ]] || install -m 755 "package/$script" "$pkg/DEBIAN/$script"
+for control in "${controls[@]}"; do
+  folder="${control%/control}"
+  root=""
+  [[ $folder == package ]] || root="$folder/"
+  package="$(sed -n 's/^Package: *//p' "$control")"
+  name="${package#solanum-}"
+  pkg="/tmp/debian/$package"
+  mkdir -p "$pkg/DEBIAN"
+  [[ ! -d ${root}files ]] || cp -a "${root}files/." "$pkg/"
+  if [[ -d ${root}templates ]]; then
+    while IFS= read -r -d '' template; do
+      file="${template#"$root"templates/}"
+      install -D -m 644 "$template" "$pkg/usr/share/solanum/templates/$name/$file"
+      mkdir -p "$(dirname "$pkg/usr/share/solanum/theme/$name/$file")"
+      /tools/fill /tools/theme.toml "$template" >"$pkg/usr/share/solanum/theme/$name/$file"
+    done < <(find "${root}templates" -type f -print0)
+  fi
+  binaries=()
+  [[ ! -f $folder/bins ]] || mapfile -t binaries <"$folder/bins"
+  for path in "${binaries[@]}"; do
+    [[ $path == /* ]] || {
+      echo "$folder/bins has \"$path\", which isn't a path from /" >&2
+      exit 1
+    }
+    install -D -m 755 "/tmp/target/release/${path##*/}" "$pkg$path"
+    if [[ $path == *-helper ]]; then
+      policy="$pkg/usr/share/polkit-1/actions/org.solanumos.$(basename "$path" -helper).policy"
+      mkdir -p "$(dirname "$policy")"
+      "$pkg$path" --policy >"$policy"
+      [[ -s $policy ]] || {
+        echo "$path --policy printed nothing" >&2
+        exit 1
+      }
+    fi
+  done
+  shlibs=""
+  ((${#binaries[@]} == 0)) || shlibs="$(cd /tmp && dpkg-shlibdeps -O "${binaries[@]/#/debian/$package}")"
+  mkdir -p "$pkg/usr/share/doc/$package"
+  cat LICENSE >"$pkg/usr/share/doc/$package/copyright"
+  [[ ! -f THIRD-PARTY-LICENSES ]] || cat THIRD-PARTY-LICENSES >>"$pkg/usr/share/doc/$package/copyright"
+  find "$pkg" -type d -exec chmod 755 {} +
+  find "$pkg" -type f -perm /111 -exec chmod 755 {} +
+  find "$pkg" -type f ! -perm /111 -exec chmod 644 {} +
+  for script in preinst postinst prerm postrm; do
+    [[ ! -f $folder/$script ]] || install -m 755 "$folder/$script" "$pkg/DEBIAN/$script"
+  done
+  if [[ -d $pkg/etc ]]; then
+    (cd "$pkg" && find etc -type f | sort | sed 's|^|/|') >"$pkg/DEBIAN/conffiles"
+    [[ -s $pkg/DEBIAN/conffiles ]] || rm "$pkg/DEBIAN/conffiles"
+  fi
+  size="$(du -sk --exclude=DEBIAN "$pkg" | cut -f1)"
+  awk -v version="$VERSION" -v size="$size" -v arch="$(dpkg --print-architecture)" -v shlibs="${shlibs#shlibs:Depends=}" '
+    /^(Version|Installed-Size):/ { next }
+    /^Architecture: *any *$/ { $0 = "Architecture: " arch }
+    index($0, "${shlibs:Depends}") {
+      while ((at = index($0, "${shlibs:Depends}")))
+        $0 = substr($0, 1, at - 1) shlibs substr($0, at + 17)
+      gsub(/,[ \t]*,/, ",")
+      sub(/:[ \t]*,/, ":")
+      sub(/,[ \t]*$/, "")
+      if ($0 ~ /^[^:]*:[ \t]*$/)
+        next
+    }
+    { print }
+    /^Package:/ { print "Version: " version; print "Installed-Size: " size }
+  ' "$control" >"$pkg/DEBIAN/control"
+  dpkg-deb --root-owner-group --build "$pkg" /out
 done
-if [[ -d $pkg/etc ]]; then
-  (cd "$pkg" && find etc -type f | sort | sed 's|^|/|') >"$pkg/DEBIAN/conffiles"
-  [[ -s $pkg/DEBIAN/conffiles ]] || rm "$pkg/DEBIAN/conffiles"
-fi
-size="$(du -sk --exclude=DEBIAN "$pkg" | cut -f1)"
-awk -v version="$VERSION" -v size="$size" '
-  /^(Version|Installed-Size):/ { next }
-  { print }
-  /^Package:/ { print "Version: " version; print "Installed-Size: " size }
-' package/control >"$pkg/DEBIAN/control"
-dpkg-deb --root-owner-group --build "$pkg" /out

@@ -3,6 +3,10 @@ set -euo pipefail
 shopt -s nullglob
 
 cd /tmp
+if [[ -d /tmp/target ]]; then
+  exec 9>>/tmp/target/.lock
+  flock 9
+fi
 tar -x -i -m
 cd src
 controls=(package/control)
@@ -25,8 +29,6 @@ lto = "thin"
 strip = true
 EOF
   mkdir -p /tmp/target
-  exec 9>>/tmp/target/.lock
-  flock 9
   [[ ! -d /tmp/target/release ]] || find /tmp/target/release -maxdepth 1 -type f -delete
   CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target RUSTFLAGS=--remap-path-prefix=/tmp=/build \
     cargo build --release --locked --offline --config /tmp/cargo.toml

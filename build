@@ -73,15 +73,24 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 mounts=(-v "$here:/tools:ro" -v "$out:/out")
 common=""
-folder=""
 if bare repo.git cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
   image=solanum-rust
   limit=3600
   top="$(cd "$repo" && pwd)"
   if [[ -n $cache ]]; then
-    folder="$(basename "$top")-$(docker image inspect -f '{{.Id}}' "$image" | cut -c8-19)"
+    image="$(docker image inspect -f '{{.Id}}' "$image")"
+    folder="$(basename "$top")-${image:7:12}"
     mkdir -p "$cache/$folder"
-    mounts+=(-v "$cache:/tmp/caches" -v "$cache/$folder:/tmp/target")
+    docker run --rm --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+      ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
+      --mount "type=bind,src=$cache,dst=/tmp/caches" "$image" timeout 600 bash -c '
+        shopt -s nullglob
+        for old in "/tmp/caches/${1%-*}"-*; do
+          [[ -d $old && ${old##*/} != "$1" && ${old#"/tmp/caches/${1%-*}-"} =~ ^[0-9a-f]{12}$ ]] || continue
+          flock -n "$old/.lock" rm -rf "$old" || true
+        done
+      ' clean "$folder"
+    mounts+=(--mount "type=bind,src=$cache/$folder,dst=/tmp/target")
   fi
   if wanted="$(bare repo.git cat-file blob "$commit:package/common" 2>/dev/null)"; then
     gitdir="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)"
@@ -100,7 +109,6 @@ fi
 } | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
   ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
   -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e HOME=/tmp \
-  -e FOLDER="$folder" \
   -e SOURCE_DATE_EPOCH="$(bare repo.git log -1 --format=%ct "$commit")" \
   "${mounts[@]}" "$image" timeout "$limit" bash /tools/inside
 echo "Built $version from $tag, commit $commit, into $out"

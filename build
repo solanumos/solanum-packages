@@ -82,7 +82,7 @@ if bare repo.git cat-file -e "$commit:Cargo.toml" 2>/dev/null; then
     image="$(docker image inspect -f '{{.Id}}' "$image")"
     folder="$(basename "$top")-${image:7:12}"
     mkdir -p "$cache/$folder"
-    mounts+=(-v "$cache:/tmp/caches" -v "$cache/$folder:/tmp/target")
+    mounts+=(-v "$cache:/tmp/caches" --mount "type=bind,src=$cache/$folder,dst=/tmp/target")
   fi
   if wanted="$(bare repo.git cat-file blob "$commit:package/common" 2>/dev/null)"; then
     gitdir="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)"

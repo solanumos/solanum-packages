@@ -51,6 +51,25 @@ signed() {
     exit 1
   }
 }
+words() {
+  bare repo.git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$1" |
+    awk -v tag="$1" 'NR == 1 && ($0 == tag || "v" $0 == tag) { next } NF { said = 1 } said'
+}
+news() {
+  local tags=() tag older said at
+  while read -r tag; do
+    ! (signed "$repo" repo.git "$tag") >/dev/null 2>&1 || tags+=("$tag")
+  done < <(bare repo.git -c versionsort.suffix=- tag --merged "$commit" --list 'v[0-9]*' --sort=-v:refname)
+  for ((at = 0; at < ${#tags[@]}; at++)); do
+    tag="${tags[at]}"
+    older="${tags[at + 1]:-}"
+    said="$(words "$tag")"
+    [[ -n $said || -z $older ]] || said="$(bare repo.git log --no-merges --format='- %s' "refs/tags/$older..refs/tags/$tag")"
+    ((at == 0)) || echo
+    printf '%s  %s\n' "$(printf '%s' "${tag#v}" | tr - '~')" "$(bare repo.git for-each-ref --format='%(taggerdate:short)' "refs/tags/$tag")"
+    [[ -z $said ]] || printf '\n%s\n' "$(awk 'NF { $0 = "  " $0 } 1' <<<"$said")"
+  done
+}
 clone "$repo" repo.git
 commit="$(bare repo.git rev-parse -q --verify "$tag^{commit}")" || {
   echo "there's no $tag in $repo" >&2
@@ -66,6 +85,7 @@ if [[ $tag == v[0-9]* ]]; then
   commit="$(bare repo.git rev-parse "refs/tags/$tag^{commit}")"
   version="$(printf '%s' "${tag#v}" | tr - '~')"
   cache=""
+  news >"$scratch/NEWS"
 else
   version="0~$(TZ=UTC bare repo.git log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd "$commit").$(bare repo.git rev-parse --short "$commit")"
 fi
@@ -106,6 +126,8 @@ fi
 {
   bare repo.git archive --format=tar --prefix=src/ "$commit"
   [[ -z $common ]] || bare common.git archive --format=tar --prefix=solanum-common/ "$common"
+  [[ -z $release ]] || bare repo.git archive --format=tar --prefix=news/ --add-file="$scratch/NEWS" \
+    "$(bare repo.git hash-object -t tree /dev/null)"
 } | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
   ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
   -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e HOME=/tmp \

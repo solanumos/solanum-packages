@@ -78,6 +78,7 @@ for control in "${controls[@]}"; do
   mkdir -p "$pkg/usr/share/doc/$package"
   cat LICENSE >"$pkg/usr/share/doc/$package/copyright"
   [[ ! -f THIRD-PARTY-LICENSES ]] || cat THIRD-PARTY-LICENSES >>"$pkg/usr/share/doc/$package/copyright"
+  [[ ! -f /tmp/news/NEWS ]] || cat /tmp/news/NEWS >"$pkg/usr/share/doc/$package/NEWS"
   find "$pkg" -type d -exec chmod 755 {} +
   find "$pkg" -type f -perm /111 -exec chmod 755 {} +
   find "$pkg" -type f ! -perm /111 -exec chmod 644 {} +

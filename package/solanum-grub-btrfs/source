@@ -1,0 +1,8 @@
+url https://github.com/Antynea/grub-btrfs.git
+commit 2fcfbe967637166b88dadd49c834807243a941bf
+file 41_snapshots-btrfs /etc/grub.d/41_snapshots-btrfs 755
+file grub-btrfsd /usr/bin/grub-btrfsd 755
+file grub-btrfsd.service /usr/lib/systemd/system/grub-btrfsd.service 644
+file config /usr/share/doc/solanum-grub-btrfs/config 644
+file README.md /usr/share/doc/solanum-grub-btrfs/README.md 644
+file LICENSE /usr/share/doc/solanum-grub-btrfs/LICENSE 644

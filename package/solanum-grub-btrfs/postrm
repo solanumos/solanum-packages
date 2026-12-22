@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ]; then
+  [ ! -d /run/systemd/system ] || systemctl daemon-reload || true
+  if [ -f /etc/grub.d/41_snapshots-btrfs ]; then
+    chmod a-x /etc/grub.d/41_snapshots-btrfs
+  fi
+  rm -f /boot/grub/grub-btrfs.cfg /boot/grub/grub-btrfs.new
+  if [ -f /boot/grub/grub.cfg ] && command -v update-grub >/dev/null; then
+    update-grub || echo "GRUB's menu still names restore points. Run update-grub again" >&2
+  fi
+fi

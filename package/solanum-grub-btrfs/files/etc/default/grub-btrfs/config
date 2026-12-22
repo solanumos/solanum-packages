@@ -1,0 +1,5 @@
+GRUB_BTRFS_SUBMENUNAME="Restore points"
+GRUB_BTRFS_TITLE_FORMAT=("date" "description")
+GRUB_BTRFS_LIMIT="30"
+GRUB_BTRFS_IGNORE_SPECIFIC_PATH=("@")
+GRUB_BTRFS_IGNORE_PREFIX_PATH=("@home" "@var_log" "@swap" "@docker" "@containers" "var/lib/docker" "@/var/lib/docker" "var/lib/containers" "@/var/lib/containers")

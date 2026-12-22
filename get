@@ -13,7 +13,7 @@ for list in "${lists[@]}"; do
   package="$(basename "$(dirname "$list")")"
   url="$(awk '$1 == "url" { print $2 }' "$list")"
   commit="$(awk '$1 == "commit" { print $2 }' "$list")"
-  [[ $url == https://* || $url == file://* ]] && [[ $commit =~ ^[0-9a-f]{40}$ ]] || {
+  [[ $url =~ ^(https|file):// && $commit =~ ^[0-9a-f]{40}$ ]] || {
     echo "$list names no https address with a whole commit" >&2
     exit 1
   }

@@ -43,10 +43,21 @@ for control in "${controls[@]}"; do
   root=""
   [[ $folder == package ]] || root="$folder/"
   package="$(sed -n 's/^Package: *//p' "$control")"
+  [[ ${WITHOUT:-} != *" $package "* ]] || continue
   name="${package#solanum-}"
   pkg="/tmp/debian/$package"
   mkdir -p "$pkg/DEBIAN"
   [[ ! -d ${root}files ]] || cp -a "${root}files/." "$pkg/"
+  if [[ -f $folder/source ]]; then
+    while read -r word from to mode; do
+      [[ $word == file ]] || continue
+      [[ -f /tmp/sources/$package/$from && $to == /* && $mode =~ ^[0-7]{3}$ ]] || {
+        echo "$folder/source asks for $from as $to, which its commit doesn't hold" >&2
+        exit 1
+      }
+      install -D -m "$mode" "/tmp/sources/$package/$from" "$pkg$to"
+    done <"$folder/source"
+  fi
   if [[ -d ${root}templates ]]; then
     while IFS= read -r -d '' template; do
       file="${template#"$root"templates/}"

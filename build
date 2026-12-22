@@ -7,6 +7,7 @@ tag="${2:-}"
 out="${3:-.}"
 image="${SOLANUM_IMAGE:-solanum-suite}"
 cache="${SOLANUM_CACHE-$HOME/Developer/solanum-work/cache}"
+sources="${SOLANUM_SOURCES:-$HOME/Developer/solanum-work/sources}"
 limit=300
 release=""
 [[ -n $repo && -n $tag ]] || {
@@ -89,6 +90,21 @@ if [[ $tag == v[0-9]* ]]; then
 else
   version="0~$(TZ=UTC bare repo.git log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd "$commit").$(bare repo.git rev-parse --short "$commit")"
 fi
+taken=()
+without=""
+while read -r list; do
+  package="$(basename "$(dirname "$list")")"
+  pin="$(bare repo.git cat-file blob "$commit:$list" | awk '$1 == "commit" { print $2 }')"
+  if [[ $pin =~ ^[0-9a-f]{40}$ ]] && git -C "$sources/$package.git" fsck --no-dangling --no-progress "$pin" >/dev/null 2>&1; then
+    taken+=("$package $pin")
+  elif [[ -n $release ]]; then
+    echo "$package needs its source at ${pin:-a whole commit}, and it isn't in $sources: run get first" >&2
+    exit 1
+  else
+    echo "$package is left out: its source at ${pin:-a whole commit} isn't in $sources, and get downloads it" >&2
+    without="$without $package"
+  fi
+done < <(bare repo.git ls-tree -r --name-only "$commit" package/ | grep -E '^package/[^/]+/source$' || true)
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 mounts=(-v "$here:/tools:ro" -v "$out:/out")
@@ -126,11 +142,14 @@ fi
 {
   bare repo.git archive --format=tar --prefix=src/ "$commit"
   [[ -z $common ]] || bare common.git archive --format=tar --prefix=solanum-common/ "$common"
+  for source in ${taken[@]+"${taken[@]}"}; do
+    git -C "$sources/${source% *}.git" archive --format=tar --prefix="sources/${source% *}/" "${source#* }"
+  done
   [[ -z $release ]] || bare repo.git archive --format=tar --prefix=news/ --add-file="$scratch/NEWS" \
     "$(bare repo.git hash-object -t tree /dev/null)"
 } | docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
   ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
-  -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e HOME=/tmp \
+  -e REPO="${repo%/}" -e TAG="$tag" -e VERSION="$version" -e COMMIT="$commit" -e RELEASE="$release" -e WITHOUT="$without " -e HOME=/tmp \
   -e SOURCE_DATE_EPOCH="$(bare repo.git log -1 --format=%ct "$commit")" \
   "${mounts[@]}" "$image" timeout "$limit" bash /tools/inside
 echo "Built $version from $tag, commit $commit, into $out"

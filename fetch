@@ -27,6 +27,7 @@ for pin in "$here/package/solanum-repository/files/etc/apt/preferences.d/solanum
   }
   mounts+=(-v "$pin:/pins/${pin##*/}:ro")
 done
+[[ ! -f $recipe/pins ]] || mounts+=(-v "$recipe/pins:/pins/recipe:ro")
 while read -r field value; do
   case $field in
   URIs:)

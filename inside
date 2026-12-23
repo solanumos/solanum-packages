@@ -17,6 +17,17 @@ controls=(package/control)
 }
 if [[ -f Cargo.toml ]]; then
   export CARGO_HOME=/tmp/cargo
+  if [[ -n $(find package -maxdepth 2 -name bins) ]]; then
+    /tools/linked >/tmp/linked
+    sed -nE '/^---- Rust crates$/,$ s/^  ([^ |]+ [^ :,]+)[:,].*/\1/p' THIRD-PARTY-LICENSES 2>/dev/null | LC_ALL=C sort -u >/tmp/named || true
+    lacks="$(LC_ALL=C comm -23 /tmp/linked /tmp/named | paste -s -d , | sed 's/,/, /g')"
+    if [[ -n $lacks && -z $RELEASE && ! -s /tmp/named ]]; then
+      echo "$REPO has no THIRD-PARTY-LICENSES that names the crates built into its programs. A release needs one, and licences writes it" >&2
+    elif [[ -n $lacks ]]; then
+      echo "THIRD-PARTY-LICENSES in $REPO at $TAG lacks what's built into its programs, and licences writes it anew: $lacks" >&2
+      exit 1
+    fi
+  fi
   mkdir -p /tmp/target
   stamp="$(find /tmp/target -printf '%T@\n' | awk -v now="$(date +%s)" 'int($1) >= now { now = int($1) + 1 } END { print now }')"
   sources=(/tmp/src)

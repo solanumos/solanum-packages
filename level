@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+name="${1:-}"
+repos="${SOLANUM_REPOS:-$(dirname "$here")}"
+[[ -n $name ]] || {
+  echo "usage: level NAME, which fetches main of every repository the release NAME takes, and brings main here level with it" >&2
+  exit 1
+}
+list="$here/releases/$name.toml"
+[[ -f $list ]] || {
+  echo "there's no $list" >&2
+  exit 1
+}
+left=""
+while read -r repo; do
+  was="$(git -C "$repos/$repo" rev-parse -q --verify refs/heads/main 2>/dev/null)" || was=""
+  tree="$(git -C "$repos/$repo" worktree list --porcelain 2>/dev/null | awk '/^worktree / { tree = substr($0, 10) } $0 == "branch refs/heads/main" { print tree }')" || tree=""
+  if [[ -n $tree ]]; then
+    git -C "$repos/$repo" fetch -q origin main && git -C "$tree" merge -q --ff-only refs/remotes/origin/main
+  else
+    git -C "$repos/$repo" fetch -q origin main:main
+  fi || {
+    left="$left $repo"
+    continue
+  }
+  now="$(git -C "$repos/$repo" rev-parse refs/heads/main)"
+  if [[ $was == "$now" ]]; then
+    echo "$repo was level already: $(git -C "$repos/$repo" log -1 --format='%h %s' "$now")"
+  else
+    echo "$repo is level now: $(git -C "$repos/$repo" log -1 --format='%h %s' "$now")"
+  fi
+done < <(sed -nE 's/^([a-z0-9][a-z0-9-]*) *=.*/\1/p' "$list")
+[[ -z $left ]] || {
+  echo "main of these isn't level with origin, and git says why above:$left" >&2
+  exit 1
+}

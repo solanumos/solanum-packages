@@ -47,10 +47,15 @@ while read -r field value; do
     ;;
   esac
 done <"$recipe/sources"
-[[ $network == none ]] || echo "The sources aren't all on this computer, so fetch uses the network"
-docker run --rm -i --network "$network" --pull never --platform linux/amd64 "${mounts[@]}" \
+tries=1
+[[ $network == none ]] || {
+  echo "The sources aren't all on this computer, so fetch uses the network"
+  tries=5
+}
+docker run --rm -i --network "$network" --pull never --platform linux/amd64 --ulimit nofile=1024:1024 "${mounts[@]}" \
   ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
-  -e LIMIT="$limit" -e OWNER="$(id -u):$(id -g)" solanum-suite timeout 3600 bash -s <<'EOF'
+  -e LIMIT="$limit" -e TRIES="$tries" -e TELLS="${SOLANUM_TELLS:-60}" -e OWNER="$(id -u):$(id -g)" \
+  solanum-suite timeout 21600 bash -s <<'EOF'
 set -euo pipefail
 trap 'rm -rf /mirror/lock /mirror/partial; chown -R "$OWNER" /mirror /recipe 2>/dev/null || true' EXIT
 apt=/tmp/apt
@@ -105,7 +110,20 @@ echo "The image needs $(wc -l <"$apt/lock") packages; $count of them aren't in t
   echo "That's over the limit of $LIMIT MB, so nothing was downloaded" >&2
   exit 1
 }
-apt-get install --download-only -q -y $wanted
+had="$(du -sb /mirror | cut -f 1)"
+while sleep "$TELLS"; do
+  has="$(du -sb /mirror 2>/dev/null | cut -f 1)" || true
+  echo "  $(((${has:-$had} - had) / 1000000)) of $((bytes / 1000000)) MB are here, after $((SECONDS / 60)) min"
+done &
+telling=$!
+disown
+until apt-get install --download-only -qq -y $wanted; do
+  ((--TRIES > 0)) || exit 1
+  echo "Not everything came. What did stays, and the rest is asked for again in a minute" >&2
+  sleep 60
+done
+kill "$telling" 2>/dev/null || true
+echo "Checking the files against the signed lists"
 shopt -s nullglob
 while read -r name version sha; do
   debs=(/mirror/"${name}_${version//:/%3a}"_*.deb)

@@ -2,15 +2,21 @@ Package: solanum-grub-btrfs
 Architecture: all
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
 Depends: btrfs-progs, grub-common, grub2-common, mount
+Recommends: solanum-restore
 Conflicts: grub-btrfs
 Section: admin
 Priority: optional
 Homepage: https://github.com/solanumos/solanum-packages
 Description: Restore points in the boot menu
- grub-btrfs 4.14, by Antynea and others, under GPL-3, with Solanum's settings:
- GRUB's menu gets a row, Restore points, with the last 30 of them. A system
- that doesn't start any more can start from one, as it was that day and read
- only, and go back to it.
+ GRUB's menu gets a row, Restore points, with the last 30 of them: when each
+ was taken, why, and the kernel it starts with. A system that doesn't start any
+ more can start from one, as it was that day and read only. solanum-restore
+ then makes that point the system again for good.
  .
- A service watches for new restore points and adds them. It runs only where
- restore points are kept in a subvolume of their own.
+ A point is offered only with a kernel that's in /boot and whose modules it
+ holds. One that holds another kernel too is offered with it in a second list.
+ .
+ grub-btrfs 4.14, by Antynea and others, under GPL-3, finds the points and
+ makes the menu, with Solanum's rows. It runs with update-grub, and whenever a
+ point comes or goes. It never changes the rest of GRUB's menu, and update-grub
+ ends well whatever becomes of it.

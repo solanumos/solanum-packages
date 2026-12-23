@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+{
+  rustc --version | awk '{ print "rust", $2 }'
+  cargo tree --locked --offline --config /tools/crates.toml -e normal,no-proc-macro --prefix none --format '{p}' |
+    sed -nE 's/ \(\*\)$//; s/^([^ ]+) v([^ +]+)(\+[^ ]*)?$/\1 \2/p'
+} | LC_ALL=C sort -u

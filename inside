@@ -16,26 +16,15 @@ controls=(package/control)
   exit 1
 }
 if [[ -f Cargo.toml ]]; then
-  cat >/tmp/cargo.toml <<'EOF'
-[source.crates-io]
-replace-with = "debian"
-
-[source.debian]
-directory = "/usr/share/cargo/registry"
-
-[profile.release]
-panic = "abort"
-lto = "thin"
-strip = true
-EOF
+  export CARGO_HOME=/tmp/cargo
   mkdir -p /tmp/target
   stamp="$(find /tmp/target -printf '%T@\n' | awk -v now="$(date +%s)" 'int($1) >= now { now = int($1) + 1 } END { print now }')"
   sources=(/tmp/src)
   [[ ! -d /tmp/solanum-common ]] || sources+=(/tmp/solanum-common)
   find "${sources[@]}" -exec touch -h -d "@$stamp" {} +
   [[ ! -d /tmp/target/release ]] || find /tmp/target/release -maxdepth 1 -type f -delete
-  CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target RUSTFLAGS=--remap-path-prefix=/tmp=/build \
-    cargo build --release --locked --offline --config /tmp/cargo.toml
+  CARGO_TARGET_DIR=/tmp/target RUSTFLAGS=--remap-path-prefix=/tmp=/build \
+    cargo build --release --locked --offline --config /tools/crates.toml
   install -D -m 644 /dev/null /tmp/debian/control
 fi
 for control in "${controls[@]}"; do

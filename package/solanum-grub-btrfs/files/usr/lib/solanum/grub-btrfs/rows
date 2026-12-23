@@ -1,3 +1,5 @@
+grub_btrfs_directory=/run/solanum/grub-btrfs
+kernel_parameters="$SOLANUM_OPTIONS $GRUB_BTRFS_SNAPSHOT_KERNEL_PARAMETERS"
 place="$(findmnt -n -o FSROOT /.snapshots | tail -n 1)"
 place="${place#/}"
 seen=

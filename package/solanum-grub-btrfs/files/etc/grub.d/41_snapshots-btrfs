@@ -1,0 +1,58 @@
+#!/bin/sh
+theirs=/usr/lib/solanum/grub-btrfs/41_snapshots-btrfs
+made=/run/solanum/grub-btrfs
+menu=/boot/grub/grub-btrfs.cfg
+
+options() (
+  GRUB_CMDLINE_LINUX=
+  GRUB_CMDLINE_LINUX_DEFAULT=
+  for file in /etc/default/grub /etc/default/grub.d/*.cfg; do
+    [ ! -e "$file" ] || . "$file" || :
+  done >/dev/null 2>&1
+  printf '%s' "$GRUB_CMDLINE_LINUX $GRUB_CMDLINE_LINUX_DEFAULT"
+)
+
+put() {
+  cp "$made/grub-btrfs.cfg" "$menu.new" && sync "$menu.new" && mv -f "$menu.new" "$menu" && return
+  rm -f "$menu.new"
+  return 1
+}
+
+found() {
+  timeout -k 10 120 "$theirs" >/dev/null 2>"$made/said" && [ ! -e "$made/grub-btrfs.new" ] || return 1
+  [ -e "$made/grub-btrfs.cfg" ] || grep -q '^No snapshots found' "$made/said"
+}
+
+remade() (
+  exec 9>"$made/lock"
+  flock -w 60 9 || exit 1
+  rm -f "$made"/grub-btrfs.* "$made/said"
+  SOLANUM_OPTIONS="$(options)" || exit 1
+  export SOLANUM_OPTIONS
+  if ! found; then
+    grep -v -e '^Detecting' -e '^Found' -e '^Unmount' -e 'file a bug' -e '^$' "$made/said" | tail -n 1 >&2
+    exit 1
+  fi
+  if count="$(grep -c '^menuentry ' "$made/grub-btrfs.cfg" 2>/dev/null)"; then
+    put && echo "Restore points in GRUB's menu: $count" >&2
+  else
+    rm -f "$menu"
+    echo "No restore point is in GRUB's menu: none holds a kernel that's still in /boot" >&2
+  fi
+)
+
+[ -x "$theirs" ] || exit 0
+cat <<'ROW'
+if [ -s "${prefix}/grub-btrfs.cfg" ]; then
+submenu 'Restore points' {
+  configfile "${prefix}/grub-btrfs.cfg"
+}
+fi
+ROW
+mountpoint -q /.snapshots || exit 0
+if ! ls -d /.snapshots/*/snapshot >/dev/null 2>&1; then
+  rm -f "$menu"
+elif ! { [ -w / ] && (umask 022 && mkdir -p "$made") && remade; }; then
+  echo "The restore points in GRUB's menu stay as they were" >&2
+fi
+exit 0

@@ -1,7 +1,6 @@
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
-  [ ! -f /etc/grub.d/41_snapshots-btrfs ] || chmod 755 /etc/grub.d/41_snapshots-btrfs
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
     systemctl restart grub-btrfsd.service || true

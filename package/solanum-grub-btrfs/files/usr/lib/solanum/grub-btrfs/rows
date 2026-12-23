@@ -1,0 +1,80 @@
+place="$(findmnt -n -o FSROOT /.snapshots | tail -n 1)"
+place="${place#/}"
+seen=
+kernels=()
+rows=()
+
+title_format() {
+  :
+}
+
+make_menu_entries() {
+  local number="${snap_dir_name_trim%/snapshot}" kernel list=first refused=()
+  number="${number##*/}"
+  [[ $snap_dir_name_trim == "$place/$number/snapshot" && -s $grub_btrfs_mount_point/$place/$number/info.xml ]] || return 0
+  if [[ ${name_kernel[*]} != "$seen" ]]; then
+    seen="${name_kernel[*]}" kernels=()
+    while read -r kernel; do
+      if [[ /var/lib/solanum/system/refused/$kernel -nt $boot_dir/initrd.img-$kernel ]]; then
+        refused+=("$kernel")
+      else
+        kernels+=("$kernel")
+      fi
+    done < <(printf '%s\n' "${name_kernel[@]}" | sed -n 's/^vmlinuz-//p' | sort -r -V)
+    kernels+=("${refused[@]}")
+  fi
+  for kernel in "${kernels[@]}"; do
+    [[ -s $boot_dir/initrd.img-$kernel ]] || continue
+    rows+=("$list|$number|$kernel|$rootflags|$boot_dir_root_grub")
+    list=others
+  done
+}
+
+entry() {
+  local title="$1" number="$2" kernel="$3" flags="$4" boot="$5" quote="'\\''"
+  text="menuentry '${title//\'/"$quote"}' --class snapshots --class gnu-linux --class gnu --class os \$menuentry_id_option 'solanum-point-$number-$kernel' {
+  if [ x\$feature_all_video_module = xy ]; then
+    insmod all_video
+  fi
+  set gfxpayload=keep
+$insmods  if [ x\$feature_platform_search_hint = xy ]; then
+    search --no-floppy --fs-uuid --set=root $boot_hs $boot_uuid
+  else
+    search --no-floppy --fs-uuid --set=root $boot_uuid
+  fi
+  echo 'Starting restore point $number'
+  linux \"$boot/vmlinuz-$kernel\" root=$LINUX_ROOT_DEVICE ro $kernel_parameters ${flags}subvol=$place/$number/snapshot
+  initrd \"$boot/initrd.img-$kernel\"
+}"
+}
+
+header_menu() {
+  local each list number kernel flags boot width when why title text insmods longest=0 widest=0 main="" others="" files=()
+  local -A labels=() widths=() whens=() whys=()
+  printf -v insmods '  %s\n' "${list_insmods[@]}"
+  for each in "${rows[@]}"; do
+    IFS='|' read -r list number kernel flags boot <<<"$each"
+    labels[$kernel]="$kernel"
+    [[ ! $kernel =~ ^(.+)\+deb[0-9]+-amd64$ ]] || labels[$kernel]="${BASH_REMATCH[1]}"
+    labels[$kernel]="Linux ${labels[$kernel]:0:32}"
+    ((${#labels[$kernel]} <= longest)) || longest="${#labels[$kernel]}"
+    [[ $list == others ]] || files+=("$grub_btrfs_mount_point/$place/$number/info.xml")
+  done
+  while IFS=$'\t' read -r number width when why; do
+    widths[$number]="$width" whens[$number]="$when" whys[$number]="$why"
+    ((width <= widest)) || widest="$width"
+  done < <(LC_ALL=C /usr/lib/solanum/grub-btrfs/why "$((54 - longest))" "${files[@]}")
+  for each in "${rows[@]}"; do
+    IFS='|' read -r list number kernel flags boot <<<"$each"
+    [[ -n ${whys[$number]} ]] || exit 1
+    printf -v title '%s  %s%*s  %s' "${whens[$number]}" "${whys[$number]}" "$((widest - widths[$number]))" "" "${labels[$kernel]}"
+    entry "$title" "$number" "$kernel" "$flags" "$boot"
+    if [[ $list == others ]]; then
+      others+="  ${text//$'\n'/$'\n'  }"$'\n'
+    else
+      main+="$text"$'\n'
+    fi
+  done
+  printf '%s\n' "${main:-true}" >"$grub_btrfs_directory/grub-btrfs.new"
+  [[ -z $others ]] || printf "submenu 'The same points with another kernel' {\n%s}\n" "$others" >>"$grub_btrfs_directory/grub-btrfs.new"
+}

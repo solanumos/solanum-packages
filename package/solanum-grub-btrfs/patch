@@ -1,0 +1,11 @@
+--- a/41_snapshots-btrfs
++++ b/41_snapshots-btrfs
+@@ -604,6 +604,8 @@
+     done
+     IFS=$oldIFS
+ }
++
++. /usr/lib/solanum/grub-btrfs/rows
+ 
+ rm -f "$grub_btrfs_directory/grub-btrfs.new"
+ true > "$grub_btrfs_directory/grub-btrfs.new" # Create a "grub-btrfs.new" file in "grub_btrfs_directory"

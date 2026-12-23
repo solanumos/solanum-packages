@@ -1,7 +1,7 @@
 Package: solanum-grub-btrfs
 Architecture: all
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
-Depends: bash, btrfs-progs, gawk, grub-common, grub2-common, inotify-tools, mount
+Depends: btrfs-progs, grub-common, grub2-common, mount
 Conflicts: grub-btrfs
 Section: admin
 Priority: optional

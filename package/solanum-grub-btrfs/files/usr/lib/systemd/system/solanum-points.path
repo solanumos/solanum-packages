@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch for restore points that come and go, for GRUB's menu
+ConditionPathIsMountPoint=/.snapshots
+ConditionPathExists=/boot/grub/grub.cfg
+ConditionPathIsReadWrite=/
+
+[Path]
+PathChanged=/.snapshots
+
+[Install]
+WantedBy=paths.target

@@ -7,3 +7,6 @@ if [ "$1" = remove ]; then
     update-grub || echo "GRUB's menu still names restore points. Run update-grub again" >&2
   fi
 fi
+if [ "$1" = purge ]; then
+  deb-systemd-helper purge solanum-points.path >/dev/null || true
+fi

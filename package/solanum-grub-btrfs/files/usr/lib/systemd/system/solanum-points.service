@@ -1,0 +1,8 @@
+[Unit]
+Description=Put the restore points in GRUB's menu
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/solanum/grub-btrfs/watched
+Nice=10
+PrivateMounts=yes

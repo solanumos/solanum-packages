@@ -1,9 +1,14 @@
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
+  if deb-systemd-helper --quiet was-enabled solanum-points.path; then
+    deb-systemd-helper enable solanum-points.path >/dev/null || true
+  else
+    deb-systemd-helper update-state solanum-points.path >/dev/null || true
+  fi
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
-    systemctl restart grub-btrfsd.service || true
+    deb-systemd-invoke "$([ -n "$2" ] && echo restart || echo start)" solanum-points.path >/dev/null || true
   fi
   if [ -f /boot/grub/grub.cfg ]; then
     update-grub || echo "GRUB's menu has no restore points yet. Run update-grub again" >&2

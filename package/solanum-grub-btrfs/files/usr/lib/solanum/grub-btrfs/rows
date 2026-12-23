@@ -8,6 +8,16 @@ title_format() {
   :
 }
 
+holds() {
+  local modules="$grub_btrfs_mount_point/$snap_dir_name_trim/usr/lib/modules/$1" line
+  [[ -s $boot_dir/initrd.img-$1 && -s $modules/modules.dep ]] || return 1
+  [[ $boot_dir == "$boot_directory" && -d /usr/lib/modules/$1 ]] || return 0
+  while read -r line && [[ $line != kernel/* ]]; do
+    :
+  done <"$modules/modules.dep"
+  cmp -s "$modules/${line%%:*}" "/usr/lib/modules/$1/${line%%:*}"
+}
+
 make_menu_entries() {
   local number="${snap_dir_name_trim%/snapshot}" kernel list=first refused=()
   number="${number##*/}"
@@ -24,7 +34,7 @@ make_menu_entries() {
     kernels+=("${refused[@]}")
   fi
   for kernel in "${kernels[@]}"; do
-    [[ -s $boot_dir/initrd.img-$kernel ]] || continue
+    holds "$kernel" || continue
     rows+=("$list|$number|$kernel|$rootflags|$boot_dir_root_grub")
     list=others
   done

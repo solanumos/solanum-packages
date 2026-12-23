@@ -113,12 +113,16 @@ while read -r name version sha; do
     echo "the mirror holds ${#debs[@]} files for $name $version, where it should hold one" >&2
     exit 1
   }
-  [[ $(sha256sum <"${debs[0]}" | cut -d ' ' -f 1) == "$sha" ]] || {
-    rm -f "${debs[0]}"
-    echo "${debs[0]#/mirror/} in the mirror didn't match the signed lists, so it was removed and nothing was locked" >&2
-    exit 1
-  }
-done <"$apt/lock"
+  echo "$sha  ${debs[0]}"
+done <"$apt/lock" >"$apt/sums"
+sha256sum --check --quiet "$apt/sums" >"$apt/odd" 2>/dev/null || {
+  while IFS= read -r odd; do
+    odd="${odd%: FAILED*}"
+    rm -f "$odd"
+    echo "${odd#/mirror/} in the mirror didn't match the signed lists, so it was removed and nothing was locked" >&2
+  done <"$apt/odd"
+  exit 1
+}
 mv "$apt/lock" /recipe/image.lock.new
 mv /recipe/image.lock.new /recipe/image.lock
 echo "Locked $(wc -l </recipe/image.lock) packages in image.lock"

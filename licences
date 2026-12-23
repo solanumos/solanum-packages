@@ -40,9 +40,9 @@ for repo in "$@"; do
     -v "$here:/tools:ro" -v "$top:/$name:ro" -v "$library:/solanum-common:ro" -e NAME="$name" -e HOME=/tmp \
     solanum-rust timeout 300 python3 -I /tools/licences.py >"$scratch/new"
   if cmp -s "$scratch/new" "$top/THIRD-PARTY-LICENSES"; then
-    echo "$name's THIRD-PARTY-LICENSES names them all already"
+    echo "THIRD-PARTY-LICENSES of $name names them all already"
   else
     cat "$scratch/new" >"$top/THIRD-PARTY-LICENSES"
-    echo "Wrote $name's THIRD-PARTY-LICENSES"
+    echo "Wrote THIRD-PARTY-LICENSES of $name"
   fi
 done

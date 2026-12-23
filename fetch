@@ -80,7 +80,14 @@ Acquire::Languages "none";
 APT::Install-Recommends "true";
 CONF
 export APT_CONFIG="$apt/apt.conf"
-apt-get update -q --error-on=any
+again() {
+  until "$@"; do
+    ((--TRIES > 0)) || exit 1
+    echo "Not everything came. What did stays, and the rest is asked for again in a minute" >&2
+    sleep "$TELLS"
+  done
+}
+again apt-get update -q --error-on=any
 essential="$(apt-cache dumpavail | awk '/^Package:/ { name = $2 } /^Essential: yes/ { print name }' | sort -u)"
 wanted="apt $essential $(sed -e 's/#.*//' /recipe/packages)"
 apt-get install -s -q $wanted | awk '/^Inst / { print $2, substr($3, 2) }' | sort >"$apt/plan"
@@ -117,11 +124,7 @@ while sleep "$TELLS"; do
 done &
 telling=$!
 disown
-until apt-get install --download-only -qq -y $wanted; do
-  ((--TRIES > 0)) || exit 1
-  echo "Not everything came. What did stays, and the rest is asked for again in a minute" >&2
-  sleep 60
-done
+again apt-get install --download-only -qq -y $wanted
 kill "$telling" 2>/dev/null || true
 echo "Checking the files against the signed lists"
 shopt -s nullglob

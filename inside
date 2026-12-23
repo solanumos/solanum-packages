@@ -49,6 +49,7 @@ for control in "${controls[@]}"; do
   mkdir -p "$pkg/DEBIAN"
   [[ ! -d ${root}files ]] || cp -a "${root}files/." "$pkg/"
   if [[ -f $folder/source ]]; then
+    [[ ! -f $folder/patch ]] || git -C "/tmp/sources/$package" apply <"$folder/patch"
     while read -r word from to mode; do
       [[ $word == file ]] || continue
       [[ -f /tmp/sources/$package/$from && $to == /* && $mode =~ ^[0-7]{3}$ ]] || {
@@ -87,7 +88,8 @@ for control in "${controls[@]}"; do
   shlibs=""
   ((${#binaries[@]} == 0)) || shlibs="$(cd /tmp && dpkg-shlibdeps -O "${binaries[@]/#/debian/$package}")"
   mkdir -p "$pkg/usr/share/doc/$package"
-  cat LICENSE >"$pkg/usr/share/doc/$package/copyright"
+  [[ ! -f $folder/copyright ]] || cat "$folder/copyright" >"$pkg/usr/share/doc/$package/copyright"
+  cat LICENSE >>"$pkg/usr/share/doc/$package/copyright"
   [[ ! -f THIRD-PARTY-LICENSES ]] || cat THIRD-PARTY-LICENSES >>"$pkg/usr/share/doc/$package/copyright"
   [[ ! -f /tmp/news/NEWS ]] || cat /tmp/news/NEWS >"$pkg/usr/share/doc/$package/NEWS"
   find "$pkg" -type d -exec chmod 755 {} +

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+version="${1:-}"
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $# -gt 2 ]] || {
+  echo "usage: raise VERSION WORKTREE…, which gives solanum-common VERSION, builds every other WORKTREE on it, and commits on the branch each has out" >&2
+  exit 1
+}
+shift
+name() {
+  local gitdir
+  gitdir="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"
+  basename "${gitdir%/.git}"
+}
+number() {
+  awk -v version="$version" '
+    $0 == "name = \"solanum-common\"" { ours = 1 }
+    ours && /^version = / { $0 = "version = \"" version "\""; ours = 0 }
+    1
+  ' "$1" >"$scratch/file"
+  cat "$scratch/file" >"$1"
+}
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/solanum-raise.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+common=""
+trees=()
+for tree in "$@"; do
+  tree="$(git -C "$tree" rev-parse --show-toplevel)"
+  git -C "$tree" symbolic-ref -q HEAD >/dev/null || {
+    echo "$tree has no branch out to commit on, so nothing was changed" >&2
+    exit 1
+  }
+  [[ -z $(git -C "$tree" status --porcelain) ]] || {
+    echo "$tree has changes that aren't committed, so nothing was changed" >&2
+    exit 1
+  }
+  if [[ $(name "$tree") == solanum-common ]]; then
+    [[ -z $common ]] || {
+      echo "raise was given two worktrees of solanum-common" >&2
+      exit 1
+    }
+    common="$tree"
+  elif [[ -f $tree/package/common ]]; then
+    trees+=("$tree")
+  else
+    echo "$(name "$tree") isn't built on solanum-common, so it stays as it is"
+  fi
+done
+[[ -n $common ]] || {
+  echo "raise needs a worktree of solanum-common too, since the version is its own" >&2
+  exit 1
+}
+! git -C "$common" rev-parse -q --verify "refs/tags/$version" >/dev/null || {
+  echo "solanum-common has a tag $version already, and a version never moves" >&2
+  exit 1
+}
+number "$common/Cargo.toml"
+number "$common/Cargo.lock"
+[[ -z $(git -C "$common" status --porcelain) ]] || git -C "$common" commit -q -a -m "Set the version to $version"
+echo "solanum-common is $version at $(git -C "$common" rev-parse --short HEAD)"
+for tree in ${trees[@]+"${trees[@]}"}; do
+  name="$(name "$tree")"
+  was="$(cat "$tree/package/common")"
+  echo "$version" >"$tree/package/common"
+  number "$tree/Cargo.lock"
+  docker run --rm --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+    ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
+    -v "$here:/tools:ro" -v "$tree:/$name" -v "$common:/solanum-common:ro" -w "/$name" -e HOME=/tmp \
+    solanum-rust timeout 300 cargo metadata --offline --config /tools/crates.toml --format-version 1 >/dev/null 2>"$scratch/said" || {
+    cat "$scratch/said" >&2
+    echo "$name can't be built on solanum-common $version, so it's left with its changes, not committed" >&2
+    exit 1
+  }
+  "$here/licences" --common "$(git -C "$common" rev-parse HEAD)" "$tree" >"$scratch/said"
+  git -C "$tree" add -A
+  if git -C "$tree" diff --cached --quiet; then
+    echo "$name is built on $version already"
+  else
+    git -C "$tree" commit -q -m "Build on solanum-common $version"
+    echo "$name went from $was to $version: $(git -C "$tree" show --format= --shortstat HEAD | sed 's/^ *//')"
+  fi
+done

@@ -20,7 +20,7 @@ key="$here/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
 docker run --rm -i --network none --pull never --platform linux/amd64 \
   ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
   -v "$folder:/repository:ro" -v "$key:/check/solanum.asc:ro" -e SUITE="$suite" \
-  solanum-suite timeout 900 bash -s <<'EOF'
+  solanum-suite timeout 900 bash -c 'cat >/tmp/check && exec bash /tmp/check </dev/null' <<'EOF'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 update() {

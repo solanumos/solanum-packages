@@ -1,7 +1,7 @@
 Package: solanum
 Architecture: all
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
-Depends: solanum-desktop, solanum-app-installers, solanum-audio, solanum-auth, solanum-backup, solanum-bar, solanum-clipboard, solanum-doctor, solanum-idle, solanum-launcher, solanum-lock, solanum-network, solanum-notifications, solanum-os, solanum-restore, solanum-screen-saver, solanum-screenshot, solanum-settings, solanum-telemetry, solanum-terminal, solanum-themes, solanum-updates, solanum-repository
+Depends: kitty, solanum-auth, solanum-desktop, solanum-app-installers, solanum-audio, solanum-backup, solanum-bar, solanum-clipboard, solanum-doctor, solanum-idle, solanum-launcher, solanum-lock, solanum-network, solanum-notifications, solanum-os, solanum-restore, solanum-screen-saver, solanum-screenshot, solanum-settings, solanum-telemetry, solanum-terminal, solanum-themes, solanum-updates, solanum-repository
 Recommends: solanum-grub-btrfs, solanum-themes-extra, solanum-wellbeing
 Section: metapackages
 Priority: optional

@@ -83,14 +83,21 @@ apt-get install -s -q $wanted | awk '/^Inst / { print $2, substr($3, 2) }' | sor
   echo "apt found nothing to install for the recipe" >&2
   exit 1
 }
-while read -r name version; do
-  sha="$(apt-cache show "$name=$version" | awk '/^SHA256:/ && !sha { sha = $2 } END { print sha }')"
-  [[ -n $sha ]] || {
-    echo "the signed lists give no SHA-256 for $name $version" >&2
-    exit 1
+apt-cache show $(awk '{ print $1 "=" $2 }' "$apt/plan") >"$apt/shown"
+awk '
+  NR == FNR {
+    if (/^Package: /) name = $2
+    if (/^Version: /) version = $2
+    if (/^SHA256: / && !((name, version) in sums)) sums[name, version] = $2
+    next
   }
-  echo "$name $version $sha"
-done <"$apt/plan" >"$apt/lock"
+  { print $1, $2, sums[$1, $2] }
+' "$apt/shown" "$apt/plan" >"$apt/lock"
+unsaid="$(awk 'NF < 3 { printf "%s%s %s", n++ ? ", " : "", $1, $2 }' "$apt/lock")"
+[[ -z $unsaid ]] || {
+  echo "the signed lists give no SHA-256 for $unsaid" >&2
+  exit 1
+}
 apt-get install --print-uris -q -y $wanted | awk -F "'" 'NF > 2 { print $3 }' | awk '{ n++; bytes += $2 } END { print n + 0, bytes + 0 }' >"$apt/need"
 read -r count bytes <"$apt/need"
 echo "The image needs $(wc -l <"$apt/lock") packages; $count of them aren't in the mirror yet, $((bytes / 1000000)) MB to download"

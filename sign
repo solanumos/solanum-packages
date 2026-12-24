@@ -32,7 +32,7 @@ fingerprint="$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" && !f
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 gpg --dearmor <"$key" >"$scratch/keyring"
-if [[ -f $dir/InRelease ]] && gpgv --keyring "$scratch/keyring" --output "$scratch/signed" "$dir/InRelease" 2>/dev/null &&
+if [[ -f $dir/InRelease ]] && gpgv --keyring "$scratch/keyring" --output - "$dir/InRelease" >"$scratch/signed" 2>/dev/null &&
   cmp -s "$scratch/signed" "$dir/Release"; then
   echo "$suite is signed already"
   exit 0

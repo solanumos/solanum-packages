@@ -33,7 +33,7 @@ for release in "$folder"/dists/*/Release; do
     echo "$suite isn't signed, so sign comes first" >&2
     exit 1
   }
-  gpgv --keyring "$scratch/keyring" --output "$scratch/$suite" "$dir/InRelease" 2>/dev/null || {
+  gpgv --keyring "$scratch/keyring" --output - "$dir/InRelease" >"$scratch/$suite" 2>/dev/null || {
     echo "$suite's InRelease isn't signed with $key, so nothing was sent" >&2
     exit 1
   }

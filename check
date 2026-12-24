@@ -17,26 +17,32 @@ key="$here/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
   echo "$folder has no suite $suite yet, so index a release into it first" >&2
   exit 1
 }
-docker run --rm -i --network none --pull never --platform linux/amd64 \
-  ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
-  -v "$folder:/repository:ro" -v "$key:/check/solanum.asc:ro" -e SUITE="$suite" \
-  solanum-suite timeout 900 bash -c 'cat >/tmp/check && exec bash /tmp/check </dev/null' <<'EOF'
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+cat >"$scratch/lib" <<'EOF'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-update() {
-  apt-get update -q --error-on=any -o Dir::Etc::sourcelist="$1" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
+packages="/repository/dists/$SUITE/main/binary-amd64/Packages"
+list=/etc/apt/sources.list.d/check.sources
+ours() {
+  apt-get -o Dir::Etc::sourcelist="$list" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 "$@"
 }
-printf 'Types: deb\nURIs: file:/repository\nSuites: %s\nComponents: main\nSigned-By: /check/solanum.asc\n' "$SUITE" >/etc/apt/sources.list.d/check.sources
-update /etc/apt/sources.list.d/check.sources
+from() {
+  printf 'Types: deb\nURIs: file:%s\nSuites: %s\nComponents: main\nSigned-By: /check/solanum.asc\n' "$1" "$2" >"$list"
+  ours update -q --error-on=any
+}
+EOF
+cat >"$scratch/new" <<'EOF'
+from /repository "$SUITE"
 apt-get install -q -y --no-install-recommends solanum
 cmp -s /check/solanum.asc /usr/share/keyrings/solanum.asc || {
   echo "solanum-repository holds another key than the one $SUITE was checked with" >&2
   exit 1
 }
-rm /etc/apt/sources.list.d/check.sources
-sed -i "s|^URIs:.*|URIs: file:/repository|; s|^Suites:.*|Suites: $SUITE|" /etc/apt/sources.list.d/solanum.sources
-update /etc/apt/sources.list.d/solanum.sources
-packages="/repository/dists/$SUITE/main/binary-amd64/Packages"
+rm "$list"
+list=/etc/apt/sources.list.d/solanum.sources
+sed -i "s|^URIs:.*|URIs: file:/repository|; s|^Suites:.*|Suites: $SUITE|" "$list"
+ours update -q --error-on=any
 names="$(awk '/^Package:/ { print $2 }' "$packages")"
 left="$(apt-cache policy $names | awk -v packages="$packages" '
   BEGIN {
@@ -56,3 +62,67 @@ left="$(apt-cache policy $names | awk -v packages="$packages" '
 }
 echo "$SUITE: apt installed solanum $(dpkg-query -W -f '${Version}' solanum) with only the repository's key, and its pin takes all $(wc -w <<<"$names") packages"
 EOF
+cat >"$scratch/update" <<'EOF'
+old="/repository/.published/$FROM"
+mapfile -t files < <(sed -n 's|^Filename: |/repository/|p' "$old")
+mapfile -t names < <(awk '/^Package:/ { print $2 }' "$old")
+was="an update from solanum $(awk '/^Package: / { name = $2 } /^Version: / && name == "solanum" { print $2 }' "$old") of list ${WAS:0:8}"
+apt-get install -q -y --no-install-recommends "${files[@]}"
+dpkg-query -W -f '${Package} ${Version}\n' "${names[@]}" | LC_ALL=C sort >/tmp/before
+from /repository "$SUITE"
+gone="$(ours -s full-upgrade | awk '$1 == "Remv" { print $2 }' | paste -s -d ' ')"
+[[ -z $gone ]] || {
+  echo "$was removes $gone, and an update that runs by itself never removes anything" >&2
+  exit 1
+}
+ours full-upgrade -q -y
+dpkg-query -W -f '${Package} ${Version}\n' "${names[@]}" | LC_ALL=C sort >/tmp/after
+behind="$(awk '/^Package: / { name = $2 } /^Version: / { print name, $2 }' "$packages" | LC_ALL=C sort |
+  LC_ALL=C comm -13 - /tmp/after | paste -s -d , | sed 's/,/, /g')"
+[[ -z $behind ]] || {
+  echo "$was leaves these behind, which aren't the ones of $SUITE: $behind" >&2
+  exit 1
+}
+orphans="$(LC_ALL=C comm -23 \
+  <(dpkg-query -W -f '${Conffiles}\n' 'solanum*' | awk '$NF == "obsolete" { print $1 }' | LC_ALL=C sort -u) \
+  <(dpkg-query -W -f '${Conffiles}\n' | awk 'NF && $NF != "obsolete" { print $1 }' | LC_ALL=C sort -u) | paste -s -d ' ')"
+[[ -z $orphans ]] || {
+  echo "$was leaves files in /etc that no package has any more: $orphans" >&2
+  exit 1
+}
+audit="$(dpkg --audit)"
+[[ -z $audit ]] || {
+  printf '%s leaves packages half set up:\n%s\n' "$was" "$audit" >&2
+  exit 1
+}
+echo "$SUITE: $was brings $(LC_ALL=C comm -13 /tmp/before /tmp/after | wc -l) of its ${#names[@]} packages to new versions, and leaves nothing behind"
+EOF
+try() {
+  cat "$scratch/lib" "$scratch/$1" | docker run --rm -i --network none --pull never --platform linux/amd64 \
+    ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
+    -v "$folder:/repository:ro" -v "$key:/check/solanum.asc:ro" -e SUITE="$suite" -e FROM="${2:-}" -e WAS="${3:-}" \
+    solanum-suite timeout 900 bash -c 'cat >/tmp/check && exec bash /tmp/check </dev/null'
+}
+known="$folder/.published"
+tried=" $(shasum -a 256 <"$folder/dists/$suite/main/binary-amd64/Packages" | cut -d ' ' -f 1) "
+tries=(new)
+for list in "$known/lists/${suite%-next}"/* "$known/lists/$suite"/* "$known/${suite%-next}" "$known/$suite"; do
+  [[ ! -d $list ]] || list="$list/main/binary-amd64/Packages"
+  [[ -f $list ]] || continue
+  sum="$(shasum -a 256 <"$list" | cut -d ' ' -f 1)"
+  [[ $tried != *" $sum "* ]] || continue
+  tried+="$sum "
+  tries+=("update ${list#"$known/"} $sum")
+done
+for each in "${!tries[@]}"; do
+  try ${tries[each]} >"$scratch/$each.log" 2>&1 && : >"$scratch/$each.passed" &
+  (((each + 1) % 4)) || wait
+done
+wait
+status=0
+for each in "${!tries[@]}"; do
+  cat "$scratch/$each.log"
+  [[ -e $scratch/$each.passed ]] || status=1
+done
+((${#tries[@]} > 1)) || echo "$suite: no update was tried, because this folder never published another list of it"
+exit "$status"

@@ -23,6 +23,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 gpg --dearmor <"$key" >"$scratch/keyring"
 : >"$scratch/files"
+: >"$scratch/hashed"
 suites=""
 for release in "$folder"/dists/*/Release; do
   [[ -f $release ]] || continue
@@ -41,10 +42,20 @@ for release in "$folder"/dists/*/Release; do
     echo "$suite's signature is for another Release, so sign it again" >&2
     exit 1
   }
-  [[ -f $packages && $(awk '/^ / { print $1, $3 }' "$release") == "$(shasum -a 256 <"$packages" | cut -d ' ' -f 1) main/binary-amd64/Packages" ]] || {
+  sum=""
+  [[ ! -f $packages ]] || sum="$(shasum -a 256 <"$packages" | cut -d ' ' -f 1)"
+  [[ $(awk '/^ / { print $1, $3 }' "$release") == "$sum main/binary-amd64/Packages" ]] || {
     echo "$suite's Packages isn't the one its Release names, so index and sign it again" >&2
     exit 1
   }
+  if grep -qx 'Acquire-By-Hash: yes' "$release"; then
+    hashed="main/binary-amd64/by-hash/SHA256/$sum"
+    cmp -s "$dir/$hashed" "$packages" || {
+      echo "$suite has no copy of its Packages named by its SHA-256, so index and sign it again" >&2
+      exit 1
+    }
+    echo "dists/$suite/$hashed" >>"$scratch/hashed"
+  fi
   sed -n 's/^Filename: //p' "$packages" >>"$scratch/files"
   suites="$suites $suite"
 done
@@ -59,7 +70,8 @@ LC_ALL=C sort -u -o "$scratch/files" "$scratch/files"
 }
 [[ $target == *:* ]] || mkdir -p "$target"
 rsync -rlpt --files-from="$scratch/files" "$folder/" "$target/"
-rsync -rlpt --delete --exclude '.*' "$folder/dists" "$target/"
+[[ ! -s $scratch/hashed ]] || rsync -rlpt --files-from="$scratch/hashed" "$folder/" "$target/"
+rsync -rlpt --checksum --delete --exclude '.*' --exclude by-hash "$folder/dists" "$target/"
 mkdir -p "$folder/.published"
 for suite in $suites; do
   rm -rf "$folder/.published/$suite"

@@ -1,0 +1,12 @@
+GRUB's menu of restore points is made by grub-btrfs, release 4.14,
+https://github.com/Antynea/grub-btrfs,
+commit 2fcfbe967637166b88dadd49c834807243a941bf.
+
+Copyright 2016-2024 Antynea, Pascal Jaeger and the other contributors of
+grub-btrfs. Its script is under the GNU General Public License, version 3,
+which stands below.
+
+/usr/lib/solanum/grub-btrfs/41_snapshots-btrfs is that script,
+changed for SolanumOS on 23 December 2026: one line reads our rows from the
+file rows beside it. The other files are Solanum's own, under the same licence.
+

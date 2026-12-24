@@ -1,0 +1,73 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use POSIX qw(mktime strftime tzset);
+
+my ($most, @files) = @ARGV;
+my %marks = (lt => '<', gt => '>', quot => '"', apos => "'", amp => '&');
+binmode STDOUT, ':utf8';
+
+sub field {
+  my ($text, $name) = @_;
+  my ($found) = $text =~ m{<$name>(.*?)</$name>}s;
+  return $found // '';
+}
+
+sub why {
+  my ($text) = @_;
+  my $words = field($text, 'description');
+  $words =~ s/&(?:#x([0-9A-Fa-f]{1,5})|#([0-9]{1,6})|(\w+));/defined $1 ? chr hex $1 : defined $2 ? chr $2 : $marks{$3} \/\/ ''/ge;
+  $words =~ s/\s+/ /g;
+  $words =~ s/[^\x20-\x7E\xA1-\xAC\xAE-\x{61B}\x{61D}-\x{200A}\x{2010}-\x{2027}\x{2030}-\x{205F}\x{2070}-\x{D7FF}\x{F900}-\x{FEFE}\x{FF00}-\x{FFEF}]//g;
+  $words =~ s/^ | $//g;
+  my ($type, $cleanup) = (field($text, 'type'), field($text, 'cleanup'));
+  return 'Before an update' if $type eq 'pre' || $words =~ /^Before the update of /;
+  return 'After an update' if $type eq 'post';
+  return 'Automatic' if $cleanup eq 'timeline';
+  return 'At start-up' if $words eq 'boot';
+  return 'Made by hand' if $words eq '';
+  return "Made by hand: $words" if $cleanup eq '' && field($text, 'num') ne '1';
+  return $words;
+}
+
+sub width {
+  my $code = ord shift;
+  return 0 if $code >= 0x300 && $code <= 0x36F || $code >= 0x591 && $code <= 0x5C7 && $code != 0x5BE
+    || $code >= 0x610 && $code <= 0x61A || $code >= 0x64B && $code <= 0x65F || $code == 0x670
+    || $code >= 0x6D6 && $code <= 0x6ED && !grep { $code == $_ } 0x6DD, 0x6DE, 0x6E5, 0x6E6, 0x6E9;
+  return 2 if $code >= 0x1100 && $code <= 0x115F || $code >= 0x2E80 && $code <= 0xA4CF || $code >= 0xAC00 && $code <= 0xD7A3
+    || $code >= 0xF900 && $code <= 0xFAFF || $code >= 0xFE30 && $code <= 0xFE6F || $code >= 0xFF00 && $code <= 0xFF60;
+  return 1;
+}
+
+sub cut {
+  my ($shown, $wide, $kept, $fits) = ('', 0, '', 0);
+  for my $letter (split //, shift) {
+    $wide += width($letter);
+    return ($fits + 3, "$kept...") if $wide > $most;
+    $shown .= $letter;
+    ($kept, $fits) = ($shown, $wide) if $wide <= $most - 3;
+  }
+  return ($wide, $shown);
+}
+
+sub when {
+  my ($date) = @_;
+  my @part = $date =~ /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/ or return sprintf '%-16.16s', $date;
+  my $at = do {
+    local $ENV{TZ} = 'UTC';
+    tzset();
+    mktime(@part[5, 4, 3, 2], $part[1] - 1, $part[0] - 1900);
+  };
+  tzset();
+  return strftime('%a %e %b %H:%M', localtime $at);
+}
+
+for my $file (@files) {
+  my ($number) = $file =~ m{/([0-9]+)/info\.xml$} or next;
+  open(my $info, '<', $file) or next;
+  my $text = do { local $/; <$info> } // '';
+  utf8::decode($text);
+  my ($wide, $words) = cut(why($text));
+  print join("\t", $number, $wide, when(field($text, 'date')), $words), "\n";
+}

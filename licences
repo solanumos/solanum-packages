@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+stand=""
+[[ ${1:-} != --common ]] || {
+  stand="${2:-}"
+  shift 2 || true
+}
+[[ $# -gt 0 ]] || {
+  echo "usage: licences [--common COMMIT] REPO…, which writes into each one's THIRD-PARTY-LICENSES the crates built into its programs" >&2
+  echo "It takes solanum-common at the tag package/common names, and at COMMIT while there's no such tag" >&2
+  exit 1
+}
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/solanum-licences.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+for repo in "$@"; do
+  top="$(git -C "$repo" rev-parse --show-toplevel)"
+  gitdir="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)"
+  name="$(basename "${gitdir%/.git}")"
+  bins="$(find "$top/package" -maxdepth 2 -name bins 2>/dev/null || true)"
+  [[ -f $top/Cargo.toml && -n $bins ]] || {
+    echo "$name ships no program with crates in it, so it needs none of this"
+    continue
+  }
+  library="$scratch/$name"
+  mkdir -p "$library"
+  if [[ -f $top/package/common ]]; then
+    wanted="$(cat "$top/package/common")"
+    common="$(dirname "${gitdir%/.git}")/solanum-common"
+    commit="$(git -C "$common" rev-parse -q --verify "refs/tags/$wanted^{commit}" ||
+      git -C "$common" rev-parse -q --verify "${stand:-/}^{commit}")" || {
+      echo "package/common of $name names $wanted, and $common has no such tag. --common COMMIT takes another commit in its place" >&2
+      exit 1
+    }
+    git -C "$common" archive "$commit" | tar -x -C "$library"
+  fi
+  docker run --rm --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
+    ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
+    -v "$here:/tools:ro" -v "$top:/$name:ro" -v "$library:/solanum-common:ro" -e NAME="$name" -e HOME=/tmp \
+    solanum-rust timeout 300 python3 -I /tools/licences.py >"$scratch/new"
+  if cmp -s "$scratch/new" "$top/THIRD-PARTY-LICENSES"; then
+    echo "THIRD-PARTY-LICENSES of $name names them all already"
+  else
+    cat "$scratch/new" >"$top/THIRD-PARTY-LICENSES"
+    echo "Wrote THIRD-PARTY-LICENSES of $name"
+  fi
+done

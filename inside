@@ -9,6 +9,7 @@ if [[ -d /tmp/target ]]; then
 fi
 tar -x -i -m
 cd src
+crates=""
 controls=(package/control)
 [[ -f package/control ]] || controls=(package/*/control)
 ((${#controls[@]})) || {
@@ -16,26 +17,34 @@ controls=(package/control)
   exit 1
 }
 if [[ -f Cargo.toml ]]; then
-  cat >/tmp/cargo.toml <<'EOF'
-[source.crates-io]
-replace-with = "debian"
-
-[source.debian]
-directory = "/usr/share/cargo/registry"
-
-[profile.release]
-panic = "abort"
-lto = "thin"
-strip = true
-EOF
+  export CARGO_HOME=/tmp/cargo
+  if [[ -n $(find package -maxdepth 2 -name bins) ]]; then
+    /tools/linked >/tmp/linked
+    sed -nE '/^---- Rust crates$/,$ s/^  ([^ |]+ [^ :,]+)[:,].*/\1/p' THIRD-PARTY-LICENSES 2>/dev/null | LC_ALL=C sort -u >/tmp/named || true
+    lacks="$(LC_ALL=C comm -23 /tmp/linked /tmp/named | paste -s -d , | sed 's/,/, /g')"
+    if [[ -n $lacks && -z $RELEASE && ! -s /tmp/named ]]; then
+      echo "$REPO has no THIRD-PARTY-LICENSES that names the crates built into its programs. A release needs one, and licences writes it" >&2
+    elif [[ -n $lacks ]]; then
+      echo "THIRD-PARTY-LICENSES in $REPO at $TAG lacks what's built into its programs, and licences writes it anew: $lacks" >&2
+      exit 1
+    fi
+    holds=()
+    while read -r crate number; do
+      for each in "/usr/share/cargo/registry/$crate-$number"{,+*}/Cargo.toml; do
+        [[ ! -f $each ]] || holds+=("$each")
+      done
+    done </tmp/linked
+    ((${#holds[@]} == 0)) || crates="$(dpkg-query -S "${holds[@]}" | cut -d : -f 1 | sort -u |
+      xargs dpkg-query -W -f '${source:Package} (= ${source:Version})\n' | LC_ALL=C sort -u | paste -s -d , | sed 's/,/, /g')"
+  fi
   mkdir -p /tmp/target
   stamp="$(find /tmp/target -printf '%T@\n' | awk -v now="$(date +%s)" 'int($1) >= now { now = int($1) + 1 } END { print now }')"
   sources=(/tmp/src)
   [[ ! -d /tmp/solanum-common ]] || sources+=(/tmp/solanum-common)
   find "${sources[@]}" -exec touch -h -d "@$stamp" {} +
   [[ ! -d /tmp/target/release ]] || find /tmp/target/release -maxdepth 1 -type f -delete
-  CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target RUSTFLAGS=--remap-path-prefix=/tmp=/build \
-    cargo build --release --locked --offline --config /tmp/cargo.toml
+  CARGO_TARGET_DIR=/tmp/target RUSTFLAGS=--remap-path-prefix=/tmp=/build \
+    cargo build --release --locked --offline --config /tools/crates.toml
   install -D -m 644 /dev/null /tmp/debian/control
 fi
 for control in "${controls[@]}"; do
@@ -43,10 +52,22 @@ for control in "${controls[@]}"; do
   root=""
   [[ $folder == package ]] || root="$folder/"
   package="$(sed -n 's/^Package: *//p' "$control")"
+  [[ ${WITHOUT:-} != *" $package "* ]] || continue
   name="${package#solanum-}"
   pkg="/tmp/debian/$package"
   mkdir -p "$pkg/DEBIAN"
   [[ ! -d ${root}files ]] || cp -a "${root}files/." "$pkg/"
+  if [[ -f $folder/source ]]; then
+    [[ ! -f $folder/patch ]] || git -C "/tmp/sources/$package" apply <"$folder/patch"
+    while read -r word from to mode; do
+      [[ $word == file ]] || continue
+      [[ -f /tmp/sources/$package/$from && $to == /* && $mode =~ ^[0-7]{3}$ ]] || {
+        echo "$folder/source asks for $from as $to, which its commit doesn't hold" >&2
+        exit 1
+      }
+      install -D -m "$mode" "/tmp/sources/$package/$from" "$pkg$to"
+    done <"$folder/source"
+  fi
   if [[ -d ${root}templates ]]; then
     while IFS= read -r -d '' template; do
       file="${template#"$root"templates/}"
@@ -74,10 +95,17 @@ for control in "${controls[@]}"; do
     fi
   done
   shlibs=""
-  ((${#binaries[@]} == 0)) || shlibs="$(cd /tmp && dpkg-shlibdeps -O "${binaries[@]/#/debian/$package}")"
+  built=""
+  ((${#binaries[@]} == 0)) || {
+    shlibs="$(cd /tmp && dpkg-shlibdeps -O "${binaries[@]/#/debian/$package}")"
+    built="$crates"
+  }
   mkdir -p "$pkg/usr/share/doc/$package"
-  cat LICENSE >"$pkg/usr/share/doc/$package/copyright"
+  [[ ! -f $folder/copyright ]] || cat "$folder/copyright" >"$pkg/usr/share/doc/$package/copyright"
+  cat LICENSE >>"$pkg/usr/share/doc/$package/copyright"
   [[ ! -f THIRD-PARTY-LICENSES ]] || cat THIRD-PARTY-LICENSES >>"$pkg/usr/share/doc/$package/copyright"
+  [[ ! -f CREDITS.md ]] || cat CREDITS.md >"$pkg/usr/share/doc/$package/CREDITS.md"
+  [[ ! -f /tmp/news/NEWS ]] || cat /tmp/news/NEWS >"$pkg/usr/share/doc/$package/NEWS"
   find "$pkg" -type d -exec chmod 755 {} +
   find "$pkg" -type f -perm /111 -exec chmod 755 {} +
   find "$pkg" -type f ! -perm /111 -exec chmod 644 {} +
@@ -91,8 +119,8 @@ for control in "${controls[@]}"; do
   (cd "$pkg" && find . \( -path ./DEBIAN -o -path ./etc \) -prune -o -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 -r md5sum) >"$pkg/DEBIAN/md5sums"
   size="$(du -sk --exclude=DEBIAN "$pkg" | cut -f1)"
   awk -v version="$VERSION" -v size="$size" -v arch="$(dpkg --print-architecture)" -v shlibs="${shlibs#shlibs:Depends=}" \
-    -v commit="$COMMIT" -v release="$RELEASE" '
-    /^(Version|Installed-Size|Git-Tag|Git-Commit):/ { next }
+    -v commit="$COMMIT" -v release="$RELEASE" -v built="$built" '
+    /^(Version|Installed-Size|Built-Using|Git-Tag|Git-Commit):/ { next }
     /^Architecture: *any *$/ { $0 = "Architecture: " arch }
     index($0, "${shlibs:Depends}") {
       while ((at = index($0, "${shlibs:Depends}")))
@@ -107,6 +135,8 @@ for control in "${controls[@]}"; do
     /^Package:/ {
       print "Version: " version
       print "Installed-Size: " size
+      if (built != "")
+        print "Built-Using: " built
       if (release != "")
         print "Git-Tag: " release
       print "Git-Commit: " commit

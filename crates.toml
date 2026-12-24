@@ -1,0 +1,10 @@
+[source.crates-io]
+replace-with = "debian"
+
+[source.debian]
+directory = "/usr/share/cargo/registry"
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+strip = true

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+here="$(cd "$(dirname "$0")" && pwd)"
+folder="${SOLANUM_SOURCES:-$HOME/Developer/solanum-work/sources}"
+lists=("$here"/package/*/source)
+[[ $# -eq 0 && ${#lists[@]} -gt 0 ]] || {
+  echo "usage: get, which downloads what the packages here take from others into $folder" >&2
+  exit 1
+}
+for list in "${lists[@]}"; do
+  package="$(basename "$(dirname "$list")")"
+  url="$(awk '$1 == "url" { print $2 }' "$list")"
+  commit="$(awk '$1 == "commit" { print $2 }' "$list")"
+  [[ $url =~ ^(https|file):// && $commit =~ ^[0-9a-f]{40}$ ]] || {
+    echo "$list names no https address with a whole commit" >&2
+    exit 1
+  }
+  kept="$folder/$package.git"
+  if ! git -C "$kept" cat-file -e "$commit^{tree}" 2>/dev/null; then
+    echo "Downloading $url at $commit"
+    git init -q --bare "$kept"
+    git -C "$kept" -c transfer.fsckObjects=true fetch -q --depth 1 --no-tags "$url" "$commit"
+    git -C "$kept" update-ref "refs/heads/pinned" "$commit"
+  fi
+  git -C "$kept" fsck --no-dangling --no-progress "$commit" >/dev/null || {
+    echo "$kept is damaged, so $package can't be built from it" >&2
+    exit 1
+  }
+  echo "$package has its source at $commit, sha256 $(git -C "$kept" archive --format=tar "$commit" | shasum -a 256 | cut -d ' ' -f 1) as a tar"
+done

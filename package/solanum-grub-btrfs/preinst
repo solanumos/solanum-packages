@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = install ]; then
+  for file in /etc/default/grub-btrfs/config /etc/grub.d/41_snapshots-btrfs; do
+    if [ -e "$file" ] && ! dpkg-query -S "$file" >/dev/null 2>&1; then
+      mv -f "$file" "$file.dpkg-old"
+      echo "$file came from no package, so it's kept as $file.dpkg-old" >&2
+    fi
+  done
+fi

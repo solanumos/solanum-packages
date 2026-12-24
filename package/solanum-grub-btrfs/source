@@ -1,0 +1,3 @@
+url https://github.com/Antynea/grub-btrfs.git
+commit 2fcfbe967637166b88dadd49c834807243a941bf
+file 41_snapshots-btrfs /usr/lib/solanum/grub-btrfs/41_snapshots-btrfs 755

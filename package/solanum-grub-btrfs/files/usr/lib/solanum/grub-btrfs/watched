@@ -1,0 +1,20 @@
+#!/bin/sh
+points=/.snapshots
+menu=/etc/grub.d/41_snapshots-btrfs
+seen=none
+
+whole() {
+  for each in "$points"/[0-9]*; do
+    [ ! -d "$each" ] || [ -e "$each/info.xml" ] || return 1
+  done
+}
+
+[ -x "$menu" ] || exit 0
+until [ "$(ls "$points")" = "$seen" ]; do
+  seen="$(ls "$points")"
+  for _ in $(seq 30); do
+    sleep 4
+    ! whole || break
+  done
+  "$menu" >/dev/null
+done

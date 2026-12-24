@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+name="${1:-}"
+folder="${2:-}"
+branch="${3:-main}"
+version="${4:-}"
+repos="${SOLANUM_REPOS:-$(dirname "$here")}"
+[[ -n $name && -n $folder ]] || {
+  echo "usage: rehearse NAME FOLDER [BRANCH [VERSION]], which makes the release NAME in FOLDER from copies, with keys of its own that it throws away" >&2
+  echo "It takes BRANCH of each repository, main if not given, and raises solanum-common to VERSION in the copies if one is given" >&2
+  exit 1
+}
+for command in gpg gpgv ssh-agent ssh-keygen rsync; do
+  command -v "$command" >/dev/null || {
+    echo "rehearse needs $command" >&2
+    exit 1
+  }
+done
+[[ ! -e $folder || -z $(ls -A "$folder") ]] || {
+  echo "$folder isn't empty, and a rehearsal starts from nothing" >&2
+  exit 1
+}
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=Rehearsal GIT_AUTHOR_EMAIL= GIT_COMMITTER_NAME=Rehearsal GIT_COMMITTER_EMAIL=
+mkdir -p "$folder/logs" "$folder/origins" "$folder/repos"
+folder="$(cd "$folder" && pwd)"
+keys="$(mktemp -d "${TMPDIR:-/tmp}/solanum-rehearsal.XXXXXX")"
+export GNUPGHOME="$keys/gnupg"
+unset SSH_AUTH_SOCK SSH_AGENT_PID
+leave() {
+  [[ -z ${SSH_AGENT_PID:-} ]] || kill "$SSH_AGENT_PID" 2>/dev/null || true
+  gpgconf --kill all 2>/dev/null || true
+  rm -rf "$keys"
+}
+trap leave EXIT
+trap 'exit 143' TERM INT HUP
+step() {
+  local what="$1" began=$SECONDS
+  shift
+  "$@" >"$folder/logs/$what" 2>&1 || {
+    tail -n 20 "$folder/logs/$what" >&2
+    echo "$what stopped the rehearsal after $((SECONDS - began)) s, and all it said is in $folder/logs/$what" >&2
+    exit 1
+  }
+  echo "$what: fine, $((SECONDS - began)) s"
+}
+agreed() {
+  "$@" <<<y
+}
+copy() {
+  local commit
+  commit="$(git -C "$repos/$1" rev-parse -q --verify "refs/heads/$branch^{commit}")" || {
+    echo "$repos/$1 has no branch $branch" >&2
+    exit 1
+  }
+  git init -q --bare -b main "$folder/origins/$1.git"
+  git -C "$repos/$1" push -q "$folder/origins/$1.git" "$commit:refs/heads/main"
+  git clone -q "$folder/origins/$1.git" "$folder/repos/$1"
+}
+copy solanum-packages
+tools="$folder/repos/solanum-packages"
+[[ -f $tools/releases/$name.toml ]] || {
+  echo "$branch of solanum-packages has no releases/$name.toml" >&2
+  exit 1
+}
+while read -r repo; do
+  [[ -e $folder/repos/$repo ]] || copy "$repo"
+done < <(sed -nE 's/^([a-z0-9][a-z0-9-]*) *=.*/\1/p' "$tools/releases/$name.toml")
+if [[ -n $version ]]; then
+  step raise "$tools/raise" "$version" "$folder"/repos/*
+  for repo in "$folder"/repos/*; do
+    git -C "$repo" push -q origin main
+  done
+fi
+mkdir -m 700 "$GNUPGHOME"
+ssh-keygen -q -t ed25519 -N '' -C rehearsal -f "$keys/release"
+awk '{ print "rehearsal namespaces=\"git\" " $1, $2 }' "$keys/release.pub" >"$tools/release-signers"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "A key of a rehearsal" ed25519 sign never 2>/dev/null
+mkdir -p "$tools/package/solanum-repository/files/usr/share/keyrings"
+gpg --armor --export >"$tools/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
+git -C "$tools" add -A
+git -C "$tools" commit -q -m "Trust the keys of a rehearsal"
+git -C "$tools" push -q origin main
+eval "$(ssh-agent -s -a "$keys/agent")" >/dev/null
+ssh-add -q "$keys/release" 2>/dev/null
+export SOLANUM_REPOS="$folder/repos" SOLANUM_REPOSITORY="$folder/repository"
+step tag agreed "$tools/tag" "$name"
+step release "$tools/release" "$name"
+step index-next "$tools/index" "$name" chert-next
+step sign-next agreed "$tools/sign" chert-next
+step check-next "$tools/check" chert-next
+step index-chert "$tools/index" "$name" chert
+step sign-chert agreed "$tools/sign" chert
+step check-chert "$tools/check" chert
+step publish "$tools/publish" "$folder/served"
+echo "The release $name can be made from $branch: $(wc -l <"$folder/repository/releases/$name" | tr -d ' ') packages, signed and installed in $folder with keys that are gone now"

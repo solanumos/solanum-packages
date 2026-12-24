@@ -72,9 +72,11 @@ LC_ALL=C sort -u -o "$scratch/files" "$scratch/files"
 rsync -rlpt --files-from="$scratch/files" "$folder/" "$target/"
 [[ ! -s $scratch/hashed ]] || rsync -rlpt --files-from="$scratch/hashed" "$folder/" "$target/"
 rsync -rlpt --checksum --delete --exclude '.*' --exclude by-hash "$folder/dists" "$target/"
-mkdir -p "$folder/.published"
 for suite in $suites; do
+  mkdir -p "$folder/.published/lists/$suite"
   rm -rf "$folder/.published/$suite"
   cp -R "$folder/dists/$suite" "$folder/.published/$suite"
+  packages="$folder/dists/$suite/main/binary-amd64/Packages"
+  cp "$packages" "$folder/.published/lists/$suite/$(shasum -a 256 <"$packages" | cut -d ' ' -f 1)"
 done
 echo "Published $(wc -l <"$scratch/files" | tr -d ' ') packages and the suites${suites} to $target"

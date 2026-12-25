@@ -36,10 +36,11 @@ while read -r path; do
   stamp="$(head -c 36 "$path" | tail -c 12 | tr -d ' ')"
   ((stamp <= newest)) || newest="$stamp"
 done <"releases/$NAME" >"$work/main/binary-amd64/Packages"
-if [[ -f dists/$SUITE/Release ]]; then
-  after="$(($(date -u -d "$(sed -n 's/^Date: //p' "dists/$SUITE/Release")" +%s) + 1))"
+for release in "dists/$SUITE/Release" ".published/$SUITE/Release"; do
+  [[ -f $release ]] || continue
+  after="$(($(date -u -d "$(sed -n 's/^Date: //p' "$release")" +%s) + 1))"
   ((newest >= after)) || newest="$after"
-fi
+done
 (
   cd "$work"
   apt-ftparchive -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false -o APT::FTPArchive::SHA512=false \

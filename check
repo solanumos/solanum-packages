@@ -63,10 +63,14 @@ left="$(apt-cache policy $names | awk -v packages="$packages" '
 echo "$SUITE: apt installed solanum $(dpkg-query -W -f '${Version}' solanum) with only the repository's key, and its pin takes all $(wc -w <<<"$names") packages"
 EOF
 cat >"$scratch/update" <<'EOF'
+whole() {
+  awk '/^Package: / { name = $2 } /^Version: / && name == "solanum" { print $2 }' "$1"
+}
 old="/repository/.published/$FROM"
 mapfile -t files < <(sed -n 's|^Filename: |/repository/|p' "$old")
 mapfile -t names < <(awk '/^Package:/ { print $2 }' "$old")
-was="an update from solanum $(awk '/^Package: / { name = $2 } /^Version: / && name == "solanum" { print $2 }' "$old") of list ${WAS:0:8}"
+had="$(whole "$old")"
+was="an update from solanum $had of list ${WAS:0:8}"
 apt-get install -q -y --no-install-recommends "${files[@]}"
 dpkg-query -W -f '${Package} ${Version}\n' "${names[@]}" | LC_ALL=C sort >/tmp/before
 from /repository "$SUITE"
@@ -77,6 +81,14 @@ gone="$(ours -s full-upgrade | awk '$1 == "Remv" { print $2 }' | paste -s -d ' '
 }
 ours full-upgrade -q -y
 dpkg-query -W -f '${Package} ${Version}\n' "${names[@]}" | LC_ALL=C sort >/tmp/after
+if dpkg --compare-versions "$had" gt "$(whole "$packages")"; then
+  cmp -s /tmp/before /tmp/after || {
+    echo "$was changes a computer, though $SUITE is older" >&2
+    exit 1
+  }
+  echo "$SUITE: solanum $had of list ${WAS:0:8} is held back, and whoever has it keeps all its ${#names[@]} packages"
+  exit 0
+fi
 behind="$(awk '/^Package: / { name = $2 } /^Version: / { print name, $2 }' "$packages" | LC_ALL=C sort |
   LC_ALL=C comm -13 - /tmp/after | paste -s -d , | sed 's/,/, /g')"
 [[ -z $behind ]] || {
@@ -103,13 +115,18 @@ try() {
     -v "$folder:/repository:ro" -v "$key:/check/solanum.asc:ro" -e SUITE="$suite" -e FROM="${2:-}" -e WAS="${3:-}" \
     solanum-suite timeout 900 bash -c 'cat >/tmp/check && exec bash /tmp/check </dev/null'
 }
+sum_of() {
+  shasum -a 256 <"$1" | cut -d ' ' -f 1
+}
 known="$folder/.published"
-tried=" $(shasum -a 256 <"$folder/dists/$suite/main/binary-amd64/Packages" | cut -d ' ' -f 1) "
+packages="$folder/dists/$suite/main/binary-amd64/Packages"
+this="$(sum_of "$packages")"
+tried=" $this "
 tries=(new)
 for list in "$known/lists/${suite%-next}"/* "$known/lists/$suite"/* "$known/${suite%-next}" "$known/$suite"; do
   [[ ! -d $list ]] || list="$list/main/binary-amd64/Packages"
   [[ -f $list ]] || continue
-  sum="$(shasum -a 256 <"$list" | cut -d ' ' -f 1)"
+  sum="$(sum_of "$list")"
   [[ $tried != *" $sum "* ]] || continue
   tried+="$sum "
   tries+=("update ${list#"$known/"} $sum")
@@ -125,4 +142,7 @@ for each in "${!tries[@]}"; do
   [[ -e $scratch/$each.passed ]] || status=1
 done
 ((${#tries[@]} > 1)) || echo "$suite: no update was tried, because this folder never published another list of it"
+grep -vxs "$this" "$folder/.checked" >"$scratch/checked" || true
+((status)) || [[ $(sum_of "$packages") != "$this" ]] || echo "$this" >>"$scratch/checked"
+cp "$scratch/checked" "$folder/.checked"
 exit "$status"

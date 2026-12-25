@@ -33,7 +33,7 @@ trap 'exit 143' TERM INT HUP
 export GNUPGHOME="$keys/gnupg" GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=Try GIT_AUTHOR_EMAIL= GIT_COMMITTER_NAME=Try GIT_COMMITTER_EMAIL=
 export SOLANUM_REPOS="$folder/repos" SOLANUM_REPOSITORY="$folder/repository" SOLANUM_SERVED="$folder/packages"
-export SOLANUM_RELEASE_KEY="$keys/release"
+export SOLANUM_RELEASE_KEY="$keys/release" SOLANUM_ADDRESS="file://$folder/packages"
 repos="$folder/repos"
 tools="$repos/solanum-packages"
 quiet() {
@@ -67,7 +67,7 @@ crate() {
   printf 'version = 4\n\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$1" >"$repos/$1/Cargo.lock"
 }
 
-echo "Making a small world in $folder: five made-up repositories, two new keys, and version 1.0.0 that everyone has. This takes a minute."
+echo "Making a small world in $folder: five made-up repositories, two new keys, and version 1.0.0 that everyone has. This takes some minutes."
 for repo in solanum-common solanum-clock solanum-paper solanum-ink solanum-packages; do
   born "$repo"
 done
@@ -110,6 +110,7 @@ quiet "$tools/index" chert
 quiet "$tools/index" chert chert
 quiet agreed "$tools/sign" chert-next
 quiet agreed "$tools/sign" chert
+quiet "$tools/check" chert-next
 git init -q --bare -b main "$folder/origins/packages.git"
 git clone -q "$folder/origins/packages.git" "$SOLANUM_SERVED" 2>/dev/null
 quiet "$tools/publish" "$SOLANUM_SERVED"
@@ -132,27 +133,34 @@ typed() {
   printf '\n\n$ %s\n' "$1"
   bash -c "$1" 2>&1 | tee "$folder/log"
 }
-line="$tools/round"
-typed "$line" </dev/null
-line="$line go"
-answers=$'The clock says good evening.\nThe paper is ivory.\n\ny\ny\ny\n'
-turns=0
-while [[ -n $line ]]; do
-  turns=$((turns + 1))
-  ((turns < 12)) || {
-    echo "The round goes in circles, so it stops here" >&2
+follow() {
+  local line="$1" answers="$2" turns=0
+  while [[ -n $line ]]; do
+    turns=$((turns + 1))
+    ((turns < 12)) || {
+      echo "The round goes in circles, so it stops here" >&2
+      exit 1
+    }
+    typed "$line" <<<"$answers"
+    answers=$'y\ny\ny\ny'
+    line="$(sed -n '/^Type this:$/{n;s/^  //p;}' "$folder/log" | tail -n 1)"
+  done
+}
+ends() {
+  typed "$tools/round" </dev/null
+  grep -q "^$1" "$folder/log" || {
+    echo "The round didn't come to its end" >&2
     exit 1
   }
-  typed "$line" <<<"$answers"
-  answers=$'y\ny\ny\ny'
-  line="$(sed -n '/^Type this:$/{n;s/^  //p;}' "$folder/log" | tail -n 1)"
-done
-typed "$tools/round" </dev/null
-grep -qx "Nothing to do. Everyone has 1.0.1, and nothing waits." "$folder/log" || {
-  echo "The round didn't come to its end" >&2
-  exit 1
 }
+typed "$tools/round" </dev/null
+follow "$tools/round go" $'The clock says good evening.\nThe paper is ivory.\n\ny\ny\ny\n'
+ends "Nothing to do. Everyone has 1.0.1, and nothing waits."
+echo
+echo "Say 1.0.1 turns out bad, so nobody else is to get it."
+follow "$tools/round hold" ""
+ends "1.0.1 is held back. "
 rm -f "$folder/log"
 echo
-echo "That was a whole round. Nothing left this folder, and its keys are gone now"
+echo "That was a whole round, and a version held back after it. Nothing left this folder, and its keys are gone now"
 [[ -z $kept ]] || echo "What it made is in $folder"

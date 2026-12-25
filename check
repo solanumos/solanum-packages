@@ -63,10 +63,14 @@ left="$(apt-cache policy $names | awk -v packages="$packages" '
 echo "$SUITE: apt installed solanum $(dpkg-query -W -f '${Version}' solanum) with only the repository's key, and its pin takes all $(wc -w <<<"$names") packages"
 EOF
 cat >"$scratch/update" <<'EOF'
+whole() {
+  awk '/^Package: / { name = $2 } /^Version: / && name == "solanum" { print $2 }' "$1"
+}
 old="/repository/.published/$FROM"
 mapfile -t files < <(sed -n 's|^Filename: |/repository/|p' "$old")
 mapfile -t names < <(awk '/^Package:/ { print $2 }' "$old")
-was="an update from solanum $(awk '/^Package: / { name = $2 } /^Version: / && name == "solanum" { print $2 }' "$old") of list ${WAS:0:8}"
+had="$(whole "$old")"
+was="an update from solanum $had of list ${WAS:0:8}"
 apt-get install -q -y --no-install-recommends "${files[@]}"
 dpkg-query -W -f '${Package} ${Version}\n' "${names[@]}" | LC_ALL=C sort >/tmp/before
 from /repository "$SUITE"
@@ -77,6 +81,14 @@ gone="$(ours -s full-upgrade | awk '$1 == "Remv" { print $2 }' | paste -s -d ' '
 }
 ours full-upgrade -q -y
 dpkg-query -W -f '${Package} ${Version}\n' "${names[@]}" | LC_ALL=C sort >/tmp/after
+if dpkg --compare-versions "$had" gt "$(whole "$packages")"; then
+  cmp -s /tmp/before /tmp/after || {
+    echo "$was changes a computer, though $SUITE is older" >&2
+    exit 1
+  }
+  echo "$SUITE: solanum $had of list ${WAS:0:8} is held back, and whoever has it keeps all its ${#names[@]} packages"
+  exit 0
+fi
 behind="$(awk '/^Package: / { name = $2 } /^Version: / { print name, $2 }' "$packages" | LC_ALL=C sort |
   LC_ALL=C comm -13 - /tmp/after | paste -s -d , | sed 's/,/, /g')"
 [[ -z $behind ]] || {

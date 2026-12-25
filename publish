@@ -19,7 +19,7 @@ done
   echo "there's no repository key in $key yet" >&2
   exit 1
 }
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/solanum-publish.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 gpg --dearmor <"$key" >"$scratch/keyring"
 : >"$scratch/files"

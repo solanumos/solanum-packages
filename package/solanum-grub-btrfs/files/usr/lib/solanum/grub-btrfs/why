@@ -41,14 +41,14 @@ sub width {
 }
 
 sub cut {
-  my ($shown, $wide, $kept, $fits) = ('', 0, '', 0);
+  my ($shown, $wide, $kept) = ('', 0, '');
   for my $letter (split //, shift) {
     $wide += width($letter);
-    return ($fits + 3, "$kept...") if $wide > $most;
+    return "$kept..." if $wide > $most;
     $shown .= $letter;
-    ($kept, $fits) = ($shown, $wide) if $wide <= $most - 3;
+    $kept = $shown if $wide <= $most - 3;
   }
-  return ($wide, $shown);
+  return $shown;
 }
 
 sub when {
@@ -60,7 +60,7 @@ sub when {
     mktime(@part[5, 4, 3, 2], $part[1] - 1, $part[0] - 1900);
   };
   tzset();
-  return strftime('%a %e %b %H:%M', localtime $at);
+  return strftime('%a %-d %b %H:%M', localtime $at);
 }
 
 for my $file (@files) {
@@ -68,6 +68,5 @@ for my $file (@files) {
   open(my $info, '<', $file) or next;
   my $text = do { local $/; <$info> } // '';
   utf8::decode($text);
-  my ($wide, $words) = cut(why($text));
-  print join("\t", $number, $wide, when(field($text, 'date')), $words), "\n";
+  print join("\t", $number, when(field($text, 'date')), cut(why($text))), "\n";
 }

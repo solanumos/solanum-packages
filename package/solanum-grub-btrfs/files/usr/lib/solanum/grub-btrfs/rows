@@ -61,8 +61,8 @@ $insmods  if [ x\$feature_platform_search_hint = xy ]; then
 }
 
 header_menu() {
-  local each list number kernel flags boot width when why title text insmods longest=0 widest=0 main="" others="" files=()
-  local -A labels=() widths=() whens=() whys=()
+  local each list number kernel flags boot when why title text insmods longest=0 main="" others="" files=()
+  local -A labels=() whens=() whys=()
   printf -v insmods '  %s\n' "${list_insmods[@]}"
   for each in "${rows[@]}"; do
     IFS='|' read -r list number kernel flags boot <<<"$each"
@@ -72,14 +72,13 @@ header_menu() {
     ((${#labels[$kernel]} <= longest)) || longest="${#labels[$kernel]}"
     [[ $list == others ]] || files+=("$grub_btrfs_mount_point/$place/$number/info.xml")
   done
-  while IFS=$'\t' read -r number width when why; do
-    widths[$number]="$width" whens[$number]="$when" whys[$number]="$why"
-    ((width <= widest)) || widest="$width"
-  done < <(LC_ALL=C /usr/lib/solanum/grub-btrfs/why "$((54 - longest))" "${files[@]}")
+  while IFS=$'\t' read -r number when why; do
+    whens[$number]="$when" whys[$number]="$why"
+  done < <(LC_ALL=C /usr/lib/solanum/grub-btrfs/why "$((48 - longest))" "${files[@]}")
   for each in "${rows[@]}"; do
     IFS='|' read -r list number kernel flags boot <<<"$each"
     [[ -n ${whys[$number]} ]] || exit 1
-    printf -v title '%s  %s%*s  %s' "${whens[$number]}" "${whys[$number]}" "$((widest - widths[$number]))" "" "${labels[$kernel]}"
+    title="${whens[$number]}  ·  ${whys[$number]}  ·  ${labels[$kernel]}"
     entry "$title" "$number" "$kernel" "$flags" "$boot"
     if [[ $list == others ]]; then
       others+="  ${text//$'\n'/$'\n'  }"$'\n'

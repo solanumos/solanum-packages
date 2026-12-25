@@ -89,6 +89,7 @@ read -r answer || answer=""
   echo "Nothing was signed"
   exit 1
 }
+[[ ! -t 0 ]] || export GPG_TTY="$(tty)"
 gpg --local-user "$fingerprint" --digest-algo SHA512 --clearsign --output "$scratch/InRelease" "$scratch/Release"
 gpgv --keyring "$scratch/keyring" "$scratch/InRelease" 2>/dev/null || {
   echo "the signature of $suite doesn't verify with $key, so it's left unsigned" >&2

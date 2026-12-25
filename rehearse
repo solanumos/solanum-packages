@@ -77,7 +77,10 @@ fi
 mkdir -m 700 "$GNUPGHOME"
 ssh-keygen -q -t ed25519 -N '' -C rehearsal -f "$keys/release"
 awk '{ print "rehearsal namespaces=\"git\" " $1, $2 }' "$keys/release.pub" >"$tools/release-signers"
-gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "A key of a rehearsal" ed25519 sign never 2>/dev/null
+said="$(gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "A key of a rehearsal" ed25519 sign never 2>&1)" || {
+  printf '%s\n' "$said" "gpg made no key in $GNUPGHOME, so there's nothing to rehearse with" >&2
+  exit 1
+}
 mkdir -p "$tools/package/solanum-repository/files/usr/share/keyrings"
 gpg --armor --export >"$tools/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
 git -C "$tools" add -A

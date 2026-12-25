@@ -11,7 +11,7 @@ Once the changes are on `main` of their repositories, one command does the rest.
 ./round go          # does all that needs nobody, and stops where it needs you
 ./round everyone    # gives everyone what the testers have
 ./round hold        # takes back a version that turned out bad
-./round try         # shows a whole round with made-up packages and keys, without network
+./round try         # shows all of this with made-up packages and keys, without network
 ```
 
 `round` keeps no notes. It reads the repositories, `releases/chert.toml`, the built packages, the signed lists and what's online each time. So it can be stopped anywhere, and the same command goes on from there. Where it needs you, it prints the line to type and why.

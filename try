@@ -133,27 +133,34 @@ typed() {
   printf '\n\n$ %s\n' "$1"
   bash -c "$1" 2>&1 | tee "$folder/log"
 }
-line="$tools/round"
-typed "$line" </dev/null
-line="$line go"
-answers=$'The clock says good evening.\nThe paper is ivory.\n\ny\ny\ny\n'
-turns=0
-while [[ -n $line ]]; do
-  turns=$((turns + 1))
-  ((turns < 12)) || {
-    echo "The round goes in circles, so it stops here" >&2
+follow() {
+  local line="$1" answers="$2" turns=0
+  while [[ -n $line ]]; do
+    turns=$((turns + 1))
+    ((turns < 12)) || {
+      echo "The round goes in circles, so it stops here" >&2
+      exit 1
+    }
+    typed "$line" <<<"$answers"
+    answers=$'y\ny\ny\ny'
+    line="$(sed -n '/^Type this:$/{n;s/^  //p;}' "$folder/log" | tail -n 1)"
+  done
+}
+ends() {
+  typed "$tools/round" </dev/null
+  grep -q "^$1" "$folder/log" || {
+    echo "The round didn't come to its end" >&2
     exit 1
   }
-  typed "$line" <<<"$answers"
-  answers=$'y\ny\ny\ny'
-  line="$(sed -n '/^Type this:$/{n;s/^  //p;}' "$folder/log" | tail -n 1)"
-done
-typed "$tools/round" </dev/null
-grep -qx "Nothing to do. Everyone has 1.0.1, and nothing waits." "$folder/log" || {
-  echo "The round didn't come to its end" >&2
-  exit 1
 }
+typed "$tools/round" </dev/null
+follow "$tools/round go" $'The clock says good evening.\nThe paper is ivory.\n\ny\ny\ny\n'
+ends "Nothing to do. Everyone has 1.0.1, and nothing waits."
+echo
+echo "Say 1.0.1 turns out bad, so nobody else is to get it."
+follow "$tools/round hold" ""
+ends "1.0.1 is held back. "
 rm -f "$folder/log"
 echo
-echo "That was a whole round. Nothing left this folder, and its keys are gone now"
+echo "That was a whole round, and a version held back after it. Nothing left this folder, and its keys are gone now"
 [[ -z $kept ]] || echo "What it made is in $folder"

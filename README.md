@@ -20,7 +20,7 @@ What happens in a round, in this order:
 1. Every `main` is brought level with its origin.
 2. If solanum-common changed, it gets the next version, and everything built on it takes that one.
 3. You say what's new, one plain sentence for each change.
-4. The changed repositories get the new version in `releases/chert.toml`. This repository always gets it too, so the package `solanum` carries the version of the whole. `./round go 1.1.0` asks for a version of your own.
+4. The changed repositories get the new version in `releases/chert.toml`. This repository always gets it too, so the package `solanum` carries the version of the whole. If `theme.toml` or `fill` changed, every repository with templates gets it as well, since their packages hold the theme's colours. A change to `inside` reaches a repository only with its next version, and `round` names those that stay as they were built. `./round go 1.1.0` asks for a version of your own.
 5. **You** say yes, and the new commits go to origin.
 6. **You** load the release key and say yes to the tags.
 7. What's new is built. What's published already is taken as it is.

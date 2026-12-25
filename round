@@ -94,6 +94,17 @@ same() {
   while read -r path; do paths+=("$path"); done < <(paths_of "$1")
   ours "$1" diff --quiet "$2" refs/heads/main -- "${paths[@]}"
 }
+fills() {
+  ours "$1" ls-tree -r --name-only "$2" | grep -E '^(package/[^/]+/)?templates/' >/dev/null
+}
+tools_since() {
+  commit_of solanum-packages "refs/tags/$1" >/dev/null || return 0
+  ours solanum-packages log --no-merges --format='%s' "refs/tags/$1..refs/heads/main" -- "${@:2}"
+}
+tools_same() {
+  commit_of solanum-packages "refs/tags/$1" >/dev/null || return 0
+  ours solanum-packages diff --quiet "refs/tags/$1" refs/heads/main -- "${@:2}"
+}
 packages_of() {
   local control
   while read -r control; do
@@ -165,6 +176,8 @@ look() {
   : >"$scratch/facts"
   : >"$scratch/libraries"
   : >"$scratch/expected"
+  : >"$scratch/themed"
+  : >"$scratch/earlier"
   number="$(ours solanum-common show refs/heads/main:Cargo.toml 2>/dev/null | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)" || number=""
   while read -r repo version; do
     tag="v$version"
@@ -182,6 +195,11 @@ look() {
     if base="$(commit_of "$repo" "refs/tags/$tag")"; then
       tagged=yes
       same "$repo" "$base" || open=yes
+      if ! tools_same "$tag" theme.toml fill && fills "$repo" refs/heads/main; then
+        [[ $open == yes ]] || echo "$repo" >>"$scratch/themed"
+        open=yes
+      fi
+      [[ $open == yes ]] || tools_same "$tag" inside || echo "$repo" >>"$scratch/earlier"
     else
       base="$(ours "$repo" tag --merged refs/heads/main --list 'v[0-9]*' --sort=-v:refname | head -n 1)"
     fi
@@ -348,6 +366,16 @@ decide() {
     step=done why="Everyone has $whole, and nothing waits."
   fi
 }
+theme_words() {
+  local repo
+  while read -r repo; do
+    tools_since "v$(value "$repo" 2)" theme.toml fill
+  done <"$scratch/themed" | awk '!seen[$0]++'
+}
+built_before() {
+  [[ ! -s $scratch/earlier ]] ||
+    echo "inside, which builds the packages, has changed. These stay as they were built, until they get a new version: $(joined <"$scratch/earlier")"
+}
 sign_line() {
   local suite line=""
   for suite in $(unsigned); do
@@ -361,6 +389,7 @@ show() {
   while read -r repo version tagged stands open count online built; do
     note=""
     [[ $open == no ]] || note="changed after $version"
+    ! grep -qx "$repo" "$scratch/themed" || note="the shared theme changed after $version"
     if [[ $tagged == no ]]; then
       note="$version entered, no tag yet"
     elif [[ $online == no ]]; then
@@ -382,7 +411,9 @@ show() {
     echo "$repo: $note"
     [[ $open == no && $tagged == yes ]] || sed 's/^/    /' "$scratch/since.$repo"
   done <"$scratch/facts"
+  theme_words | sed 's/^/    /'
   ((quiet == 0)) || echo "$quiet of $(wc -l <"$scratch/facts" | tr -d ' ') repositories have nothing new"
+  built_before
   echo
   for suite in "$name-next" "$name"; do
     state="not signed"
@@ -453,6 +484,7 @@ write_words() {
   for repo in $(those 5 yes) $(those 3 no); do
     sed -E "/^(Set the version to|Build on solanum-common) /d; s/^/  $repo: /" "$scratch/since.$repo"
   done | sort -u
+  theme_words | sed 's/^/  the shared theme: /'
   while printf '> ' && read -r line && [[ -n $line ]]; do
     words="$words$line"$'\n'
   done
@@ -558,7 +590,10 @@ act() {
   mains) send_mains ;;
   tag) "$here/tag" "$name" || stop ;;
   keep) "$here/index" "$name" "$name" </dev/null ;;
-  build) "$here/release" "$name" new </dev/null ;;
+  build)
+    built_before
+    "$here/release" "$name" new </dev/null
+    ;;
   list) "$here/index" "$name" </dev/null ;;
   fetch) git -C "$served" pull -q --ff-only origin main ;;
   send) send ;;

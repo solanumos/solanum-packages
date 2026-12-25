@@ -395,7 +395,8 @@ show() {
   done
   [[ ! -d $served/pool ]] || echo "The package source holds $(du -sk "$served/pool" | awk '{ print int($1 / 1024) }') MB, and GitHub gives it 1000"
   if [[ -s $(text "$coming") ]]; then
-    echo "What's new in $coming: $(grep -c . "$(text "$coming")") sentences"
+    count="$(grep -c . "$(text "$coming")")"
+    echo "What's new in $coming: $count sentence$([[ $count == 1 ]] || echo s)"
   elif [[ $step != stuck && $(value solanum-packages 3) == no || -n $(those 5 yes) ]]; then
     echo "What's new in $coming: nothing written"
   fi

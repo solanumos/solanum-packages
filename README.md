@@ -26,11 +26,12 @@ What happens in a round, in this order:
 7. What's new is built. What's published already is taken as it is.
 8. **You** sign the testers' list.
 9. **You** say yes to what goes out. It's first installed and updated to in a container, and goes out only if that works.
-10. The testers have it. **You** try it, and `./round everyone` gives it to everyone, with one more signature and one more yes.
+10. `round` fetches from outside what computers get, and says when it's all there. GitHub takes up to 15 minutes.
+11. The testers have it. **You** try it, and `./round everyone` gives it to everyone, with one more signature and one more yes.
 
 If a version turns out bad, undo the change in its repository and make the next version. Whoever has the bad one keeps it until then, since apt never installs an older version by itself. There's no quick way yet to keep it from the others: until the next version is out, they get the bad one.
 
-`round` works with the clones beside this one. These say where the rest is: `SOLANUM_REPOSITORY` the packages and lists as they're built, `SOLANUM_SERVED` the clone of the package source, `SOLANUM_RELEASE_KEY` the file of the key that signs tags.
+`round` works with the clones beside this one. These say where the rest is: `SOLANUM_REPOSITORY` the packages and lists as they're built, `SOLANUM_SERVED` the clone of the package source, `SOLANUM_ADDRESS` where computers get it, `SOLANUM_RELEASE_KEY` the file of the key that signs tags.
 
 ## What's new
 

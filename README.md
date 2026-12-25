@@ -54,7 +54,7 @@ If the version was good after all, `./index chert` and `./round go` give it to t
 
 ## What's new
 
-The words for version 1.0.1 are the file `package/solanum/files/usr/share/solanum/whats-new/1.0.1`: plain text, one sentence on each line. `./round go` asks for them, or you write the file yourself before. The package `solanum` brings them to every computer in `/usr/share/solanum/whats-new/`. Nothing shows them there yet.
+The words for version 1.0.1 are the file `package/solanum/files/usr/share/solanum/whats-new/1.0.1`: plain text, one sentence on each line. `./round go` asks for them, or you write the file yourself before. The package `solanum` brings them to every computer in `/usr/share/solanum/whats-new/`. Settings shows them on the page Updates, under What's new: before an update, and after it.
 
 ## The tools behind it
 

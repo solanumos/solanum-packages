@@ -23,6 +23,15 @@ number() {
 }
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/solanum-raise.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
+half=""
+back() {
+  local file
+  [[ -z $half ]] || for file in Cargo.toml Cargo.lock package/common THIRD-PARTY-LICENSES; do
+    git -C "$half" checkout -q HEAD -- "$file" 2>/dev/null || true
+  done
+  exit 143
+}
+trap back TERM INT HUP
 common=""
 trees=()
 for tree in "$@"; do
@@ -55,13 +64,16 @@ done
   echo "solanum-common has a tag $version already, and a version never moves" >&2
   exit 1
 }
+half="$common"
 number "$common/Cargo.toml"
 number "$common/Cargo.lock"
 [[ -z $(git -C "$common" status --porcelain) ]] || git -C "$common" commit -q -a -m "Set the version to $version"
+half=""
 echo "solanum-common is $version at $(git -C "$common" rev-parse --short HEAD)"
 for tree in ${trees[@]+"${trees[@]}"}; do
   name="$(name "$tree")"
   was="$(cat "$tree/package/common")"
+  half="$tree"
   echo "$version" >"$tree/package/common"
   number "$tree/Cargo.lock"
   docker run --rm --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" \
@@ -69,6 +81,7 @@ for tree in ${trees[@]+"${trees[@]}"}; do
     -v "$here:/tools:ro" -v "$tree:/$name" -v "$common:/solanum-common:ro" -w "/$name" -e HOME=/tmp \
     solanum-rust timeout 300 cargo metadata --offline --config /tools/crates.toml --format-version 1 >/dev/null 2>"$scratch/said" || {
     cat "$scratch/said" >&2
+    half=""
     echo "$name can't be built on solanum-common $version, so it's left with its changes, not committed" >&2
     exit 1
   }
@@ -80,4 +93,5 @@ for tree in ${trees[@]+"${trees[@]}"}; do
     git -C "$tree" commit -q -m "Build on solanum-common $version"
     echo "$name went from $was to $version: $(git -C "$tree" show --format= --shortstat HEAD | sed 's/^ *//')"
   fi
+  half=""
 done

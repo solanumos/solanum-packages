@@ -28,13 +28,13 @@ What happens in a round, in this order:
 9. **You** say yes to what goes out. It's first installed and updated to in a container, and goes out only if that works.
 10. The testers have it. **You** try it, and `./round everyone` gives it to everyone, with one more signature and one more yes.
 
-A list never goes back, since apt never installs an older version by itself. If a version turns out bad, undo the change in its repository and make the next version.
+If a version turns out bad, undo the change in its repository and make the next version. Whoever has the bad one keeps it until then, since apt never installs an older version by itself. There's no quick way yet to keep it from the others: until the next version is out, they get the bad one.
 
 `round` works with the clones beside this one. These say where the rest is: `SOLANUM_REPOSITORY` the packages and lists as they're built, `SOLANUM_SERVED` the clone of the package source, `SOLANUM_RELEASE_KEY` the file of the key that signs tags.
 
 ## What's new
 
-The words for version 1.0.1 are the file `package/solanum/files/usr/share/solanum/whats-new/1.0.1`: plain text, one sentence on each line. `./round go` asks for them, or you write the file yourself before. The package `solanum` brings them to every computer in `/usr/share/solanum/whats-new/`. Before an update they can be read from the new `solanum` package, which is a few kilobytes and checked by apt like any other.
+The words for version 1.0.1 are the file `package/solanum/files/usr/share/solanum/whats-new/1.0.1`: plain text, one sentence on each line. `./round go` asks for them, or you write the file yourself before. The package `solanum` brings them to every computer in `/usr/share/solanum/whats-new/`. Nothing shows them there yet.
 
 ## The tools behind it
 

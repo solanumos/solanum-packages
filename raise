@@ -22,16 +22,16 @@ number() {
   cat "$scratch/file" >"$1"
 }
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/solanum-raise.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
 half=""
 back() {
   local file
   [[ -z $half ]] || for file in Cargo.toml Cargo.lock package/common THIRD-PARTY-LICENSES; do
     git -C "$half" checkout -q HEAD -- "$file" 2>/dev/null || true
   done
-  exit 143
+  rm -rf "$scratch"
 }
-trap back TERM INT HUP
+trap back EXIT
+trap 'exit 143' TERM INT HUP
 common=""
 trees=()
 for tree in "$@"; do

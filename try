@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+folder="${1:-}"
+for command in gpg gpgv ssh-agent ssh-keygen rsync docker; do
+  command -v "$command" >/dev/null || {
+    echo "try needs $command" >&2
+    exit 1
+  }
+done
+[[ $# -lt 2 && ( -z $folder || ! -e $folder || -z $(ls -A "$folder") ) ]] || {
+  echo "usage: round try [FOLDER], where FOLDER is empty or isn't there yet" >&2
+  exit 1
+}
+kept=yes
+[[ -n $folder ]] || {
+  kept=""
+  folder="$(mktemp -d "${TMPDIR:-/tmp}/solanum-try.XXXXXX")"
+}
+mkdir -p "$folder/origins" "$folder/repos"
+folder="$(cd "$folder" && pwd -P)"
+keys="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/solanum-keys.XXXXXX")" && pwd)"
+unset SSH_AUTH_SOCK SSH_AGENT_PID
+leave() {
+  [[ -z ${SSH_AGENT_PID:-} ]] || kill "$SSH_AGENT_PID" 2>/dev/null || true
+  gpgconf --kill all 2>/dev/null || true
+  rm -rf "$keys"
+  [[ -n $kept ]] || rm -rf "$folder"
+}
+trap leave EXIT
+trap 'exit 143' TERM INT HUP
+export GNUPGHOME="$keys/gnupg" GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=Try GIT_AUTHOR_EMAIL= GIT_COMMITTER_NAME=Try GIT_COMMITTER_EMAIL=
+export SOLANUM_REPOS="$folder/repos" SOLANUM_REPOSITORY="$folder/repository" SOLANUM_SERVED="$folder/packages"
+export SOLANUM_RELEASE_KEY="$keys/release" SOLANUM_ADDRESS="file://$folder/packages"
+repos="$folder/repos"
+tools="$repos/solanum-packages"
+quiet() {
+  "$@" >"$folder/log" 2>&1 || {
+    cat "$folder/log" >&2
+    echo "The made-up version 1.0.0 stopped at: $*" >&2
+    exit 1
+  }
+}
+agreed() {
+  "$@" <<<y
+}
+born() {
+  git init -q -b main "$repos/$1"
+  git init -q --bare -b main "$folder/origins/$1.git"
+  git -C "$repos/$1" remote add origin "$folder/origins/$1.git"
+}
+saved() {
+  git -C "$repos/$1" add -A
+  git -C "$repos/$1" commit -q -m "$2"
+  git -C "$repos/$1" push -q origin main
+}
+control() {
+  mkdir -p "$repos/$1/package"
+  cp "$here/LICENSE" "$repos/$1/"
+  printf 'Package: %s\nArchitecture: %s\nMaintainer: Try\n%sSection: misc\nPriority: optional\nDescription: %s\n' "$@" >"$repos/$1/package/control"
+}
+crate() {
+  mkdir -p "$repos/$1/src"
+  printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2024"\nrust-version = "1.85"\n' "$1" >"$repos/$1/Cargo.toml"
+  printf 'version = 4\n\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$1" >"$repos/$1/Cargo.lock"
+}
+
+echo "Making a small world in $folder: five made-up repositories, two new keys, and version 1.0.0 that everyone has. This takes some minutes."
+for repo in solanum-common solanum-clock solanum-paper solanum-ink solanum-packages; do
+  born "$repo"
+done
+control solanum-common all "" "What the made-up tools share"
+crate solanum-common
+printf 'pub fn greeting() -> &%sstatic str {\n    "Good morning"\n}\n' "'" >"$repos/solanum-common/src/lib.rs"
+control solanum-clock any "$(printf 'Depends: ${shlibs:Depends}\n.')" "A made-up clock"
+sed '/^\.Section/s/^\.//' "$repos/solanum-clock/package/control" >"$folder/log"
+cat "$folder/log" >"$repos/solanum-clock/package/control"
+crate solanum-clock
+printf '\n[dependencies]\nsolanum-common = { path = "../solanum-common" }\n' >>"$repos/solanum-clock/Cargo.toml"
+printf 'dependencies = [\n "solanum-common",\n]\n\n[[package]]\nname = "solanum-common"\nversion = "0.1.0"\n' >>"$repos/solanum-clock/Cargo.lock"
+printf 'fn main() {\n    println!("{}, it is noon", solanum_common::greeting());\n}\n' >"$repos/solanum-clock/src/main.rs"
+echo /usr/bin/solanum-clock >"$repos/solanum-clock/package/bins"
+echo 0.1.0 >"$repos/solanum-clock/package/common"
+control solanum-paper all "" "Made-up paper"
+mkdir -p "$repos/solanum-paper/files/usr/share/solanum/paper"
+echo white >"$repos/solanum-paper/files/usr/share/solanum/paper/colour"
+control solanum-ink all "" "Made-up ink"
+git -C "$here" archive HEAD | tar -x -C "$tools"
+rm -rf "$tools/package/solanum-grub-btrfs" "$tools/releases" "$tools/package/solanum/files"
+mkdir "$tools/releases"
+printf '%s = "v1.0.0"\n' solanum-clock solanum-common solanum-ink solanum-packages solanum-paper >"$tools/releases/chert.toml"
+sed 's/^Depends: .*/Depends: solanum-clock, solanum-paper, solanum-ink, solanum-repository/; /^Recommends: /d' "$here/package/solanum/control" >"$tools/package/solanum/control"
+ssh-keygen -q -t ed25519 -N '' -C try -f "$keys/release"
+awk '{ print "try namespaces=\"git\" " $1, $2 }' "$keys/release.pub" >"$tools/release-signers"
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "A key that's thrown away" ed25519 sign never 2>/dev/null
+gpg --armor --export >"$tools/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
+for repo in solanum-common solanum-paper solanum-ink solanum-packages solanum-clock; do
+  saved "$repo" "Begin"
+done
+quiet "$here/licences" --common "$(git -C "$repos/solanum-common" rev-parse HEAD)" "$repos/solanum-clock"
+saved solanum-clock "Name the crates"
+eval "$(ssh-agent -s -a "$keys/agent")" >/dev/null
+ssh-add -q "$keys/release" 2>/dev/null
+quiet agreed "$tools/tag" chert
+quiet "$tools/release" chert
+quiet "$tools/index" chert
+quiet "$tools/index" chert chert
+quiet agreed "$tools/sign" chert-next
+quiet agreed "$tools/sign" chert
+quiet "$tools/check" chert-next
+git init -q --bare -b main "$folder/origins/packages.git"
+git clone -q "$folder/origins/packages.git" "$SOLANUM_SERVED" 2>/dev/null
+quiet "$tools/publish" "$SOLANUM_SERVED"
+git -C "$SOLANUM_SERVED" add -A
+git -C "$SOLANUM_SERVED" commit -q -m "SolanumOS 1.0.0"
+git -C "$SOLANUM_SERVED" push -q origin main
+for repo in "$repos"/*; do
+  git -C "$repo" push -q origin --tags
+done
+ssh-add -q -D 2>/dev/null
+
+echo "Two things change: the greeting in solanum-common, and the paper's colour."
+sed 's/Good morning/Good evening/' "$repos/solanum-common/src/lib.rs" >"$folder/log"
+cat "$folder/log" >"$repos/solanum-common/src/lib.rs"
+saved solanum-common "Say good evening"
+echo ivory >"$repos/solanum-paper/files/usr/share/solanum/paper/colour"
+saved solanum-paper "Make the paper ivory"
+
+typed() {
+  printf '\n\n$ %s\n' "$1"
+  bash -c "$1" 2>&1 | tee "$folder/log"
+}
+follow() {
+  local line="$1" answers="$2" turns=0
+  while [[ -n $line ]]; do
+    turns=$((turns + 1))
+    ((turns < 12)) || {
+      echo "The round goes in circles, so it stops here" >&2
+      exit 1
+    }
+    typed "$line" <<<"$answers"
+    answers=$'y\ny\ny\ny'
+    line="$(sed -n '/^Type this:$/{n;s/^  //p;}' "$folder/log" | tail -n 1)"
+  done
+}
+ends() {
+  typed "$tools/round" </dev/null
+  grep -q "^$1" "$folder/log" || {
+    echo "The round didn't come to its end" >&2
+    exit 1
+  }
+}
+typed "$tools/round" </dev/null
+follow "$tools/round go" $'The clock says good evening.\nThe paper is ivory.\n\ny\ny\ny\n'
+ends "Nothing to do. Everyone has 1.0.1, and nothing waits."
+echo
+echo "Say 1.0.1 turns out bad, so nobody else is to get it."
+follow "$tools/round hold" ""
+ends "1.0.1 is held back. "
+rm -f "$folder/log"
+echo
+echo "That was a whole round, and a version held back after it. Nothing left this folder, and its keys are gone now"
+[[ -z $kept ]] || echo "What it made is in $folder"

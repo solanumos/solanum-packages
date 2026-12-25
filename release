@@ -6,8 +6,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 name="${1:-}"
 repos="${SOLANUM_REPOS:-$(dirname "$here")}"
 folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
-[[ -n $name ]] || {
-  echo "usage: release NAME" >&2
+only="${2:-}"
+[[ -n $name && ( -z $only || $only == new ) ]] || {
+  echo "usage: release NAME [new], which builds every repository of the release NAME, or only what no published list has yet" >&2
   exit 1
 }
 branch="$(git -C "$here" symbolic-ref -q HEAD)" || branch=""
@@ -52,7 +53,31 @@ done <<<"$lines"
 mkdir -p "$folder/pool" "$folder/releases"
 stage="$(mktemp -d "$folder/.release.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
+published() {
+  local commit control package had all=""
+  commit="$(git -C "$repos/$1" rev-parse -q --verify "refs/tags/$2^{commit}")" || return 1
+  while read -r control; do
+    package="$(git -C "$repos/$1" show "$commit:$control" | sed -n 's/^Package: *//p')"
+    had="$(cat "$folder"/.published/lists/*/* /dev/null | awk -v package="$package" -v tag="$2" -v commit="$commit" '
+      /^Package: / { name = $2; file = sum = made = "" }
+      /^Filename: / { file = $2 }
+      /^SHA256: / { sum = $2 }
+      /^Git-Tag: / { made = $2 }
+      /^Git-Commit: / && name == package && made == tag && $2 == commit { print sum, file; exit }
+    ')"
+    [[ -n $had && -f $folder/${had#* } && $(shasum -a 256 <"$folder/${had#* }" | cut -d ' ' -f 1) == "${had%% *}" ]] || return 1
+    all="$all${had#* }"$'\n'
+  done < <(git -C "$repos/$1" ls-tree -r --name-only "$commit" package/ | grep -E '^package/([^/]+/)?control$')
+  [[ -n $all ]] || return 1
+  printf '%s' "$all"
+}
+paths=""
 while read -r repo tag; do
+  if [[ $only == new ]] && had="$(published "$repo" "$tag")"; then
+    paths="$paths$had"$'\n'
+    echo "Keeping $repo $tag, which is published already"
+    continue
+  fi
   echo "Building $repo $tag"
   "$here/build" "$repos/$repo" "$tag" "$stage/$repo" </dev/null || {
     echo "$repo $tag stopped the release $name, so nothing went into $folder" >&2
@@ -60,26 +85,28 @@ while read -r repo tag; do
   }
 done <<<"$lines"
 debs=("$stage"/*/*.deb)
-((${#debs[@]})) || {
+((${#debs[@]})) || [[ -n $paths ]] || {
   echo "the release $name built no package" >&2
   exit 1
 }
-tags="$(docker run --rm --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$stage:/stage:ro" \
+tags=""
+((${#debs[@]} == 0)) || tags="$(docker run --rm --network none --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$stage:/stage:ro" \
   ${SOLANUM_MEMORY:+--memory "$SOLANUM_MEMORY"} ${SOLANUM_CPUS:+--cpus "$SOLANUM_CPUS"} \
   solanum-suite timeout 120 bash -c 'cd /stage && for deb in */*.deb; do echo "${deb%%/*} ${deb##*/} $(dpkg-deb -f "$deb" Git-Tag)"; done')"
 while read -r repo file built; do
+  [[ -n $repo ]] || continue
   wanted="$(awk -v repo="$repo" '$1 == repo { print $2 }' <<<"$lines")"
   [[ $built == "$wanted" ]] || {
     echo "$file carries the tag ${built:-none}, where the release $name asks $repo for $wanted, so nothing went into $folder" >&2
     exit 1
   }
 done <<<"$tags"
-twice="$(for deb in "${debs[@]}"; do basename "$deb"; done | cut -d _ -f 1 | sort | uniq -d)"
+twice="$({ for deb in ${debs[@]+"${debs[@]}"}; do basename "$deb"; done; sed 's|.*/||' <<<"${paths%$'\n'}"; } | sed '/^$/d' | cut -d _ -f 1 | sort | uniq -d)"
 [[ -z $twice ]] || {
   echo "more than one repository builds $twice" >&2
   exit 1
 }
-for deb in "${debs[@]}"; do
+for deb in ${debs[@]+"${debs[@]}"}; do
   file="${deb##*/}"
   package="${file%%_*}"
   [[ $package == solanum || $package == solanum-* ]] || {
@@ -93,8 +120,7 @@ for deb in "${debs[@]}"; do
   }
 done
 new=0
-paths=""
-for deb in "${debs[@]}"; do
+for deb in ${debs[@]+"${debs[@]}"}; do
   file="${deb##*/}"
   package="${file%%_*}"
   path="pool/main/${package:0:1}/$package/$file"
@@ -106,4 +132,4 @@ for deb in "${debs[@]}"; do
 done
 printf '%s' "$paths" | LC_ALL=C sort >"$stage/list"
 mv "$stage/list" "$folder/releases/$name"
-echo "Released $name: $new new of ${#debs[@]} in $folder/pool"
+echo "Released $name: $new new of $(wc -l <"$folder/releases/$name" | tr -d ' ') in $folder/pool"

@@ -43,7 +43,7 @@ make_menu_entries() {
 }
 
 entry() {
-  local title="$1" number="$2" kernel="$3" flags="$4" boot="$5" quote="'\\''"
+  local title="$1" number="$2" kernel="$3" flags="$4" boot="$5" when="$6" quote="'\\''"
   text="menuentry '${title//\'/"$quote"}' --class snapshots --class gnu-linux --class gnu --class os \$menuentry_id_option 'solanum-point-$number-$kernel' {
   if [ x\$feature_all_video_module = xy ]; then
     insmod all_video
@@ -54,15 +54,15 @@ $insmods  if [ x\$feature_platform_search_hint = xy ]; then
   else
     search --no-floppy --fs-uuid --set=root $boot_uuid
   fi
-  echo 'Starting restore point $number'
+  echo 'Starting the restore point of ${when//\'/"$quote"}'
   linux \"$boot/vmlinuz-$kernel\" root=$LINUX_ROOT_DEVICE ro $kernel_parameters ${flags}subvol=$place/$number/snapshot
   initrd \"$boot/initrd.img-$kernel\"
 }"
 }
 
 header_menu() {
-  local each list number kernel flags boot width when why title text insmods longest=0 widest=0 main="" others="" files=()
-  local -A labels=() widths=() whens=() whys=()
+  local each list number kernel flags boot when why title text insmods longest=0 main="" others="" files=()
+  local -A labels=() whens=() whys=()
   printf -v insmods '  %s\n' "${list_insmods[@]}"
   for each in "${rows[@]}"; do
     IFS='|' read -r list number kernel flags boot <<<"$each"
@@ -72,15 +72,14 @@ header_menu() {
     ((${#labels[$kernel]} <= longest)) || longest="${#labels[$kernel]}"
     [[ $list == others ]] || files+=("$grub_btrfs_mount_point/$place/$number/info.xml")
   done
-  while IFS=$'\t' read -r number width when why; do
-    widths[$number]="$width" whens[$number]="$when" whys[$number]="$why"
-    ((width <= widest)) || widest="$width"
-  done < <(LC_ALL=C /usr/lib/solanum/grub-btrfs/why "$((54 - longest))" "${files[@]}")
+  while IFS=$'\t' read -r number when why; do
+    whens[$number]="$when" whys[$number]="$why"
+  done < <(LC_ALL=C /usr/lib/solanum/grub-btrfs/why "$((48 - longest))" "${files[@]}")
   for each in "${rows[@]}"; do
     IFS='|' read -r list number kernel flags boot <<<"$each"
     [[ -n ${whys[$number]} ]] || exit 1
-    printf -v title '%s  %s%*s  %s' "${whens[$number]}" "${whys[$number]}" "$((widest - widths[$number]))" "" "${labels[$kernel]}"
-    entry "$title" "$number" "$kernel" "$flags" "$boot"
+    title="${whens[$number]}  ·  ${whys[$number]}  ·  ${labels[$kernel]}"
+    entry "$title" "$number" "$kernel" "$flags" "$boot" "${whens[$number]}"
     if [[ $list == others ]]; then
       others+="  ${text//$'\n'/$'\n'  }"$'\n'
     else

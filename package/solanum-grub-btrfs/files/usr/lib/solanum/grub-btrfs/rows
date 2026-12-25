@@ -43,7 +43,7 @@ make_menu_entries() {
 }
 
 entry() {
-  local title="$1" number="$2" kernel="$3" flags="$4" boot="$5" quote="'\\''"
+  local title="$1" number="$2" kernel="$3" flags="$4" boot="$5" when="$6" quote="'\\''"
   text="menuentry '${title//\'/"$quote"}' --class snapshots --class gnu-linux --class gnu --class os \$menuentry_id_option 'solanum-point-$number-$kernel' {
   if [ x\$feature_all_video_module = xy ]; then
     insmod all_video
@@ -54,7 +54,7 @@ $insmods  if [ x\$feature_platform_search_hint = xy ]; then
   else
     search --no-floppy --fs-uuid --set=root $boot_uuid
   fi
-  echo 'Starting restore point $number'
+  echo 'Starting the restore point of ${when//\'/"$quote"}'
   linux \"$boot/vmlinuz-$kernel\" root=$LINUX_ROOT_DEVICE ro $kernel_parameters ${flags}subvol=$place/$number/snapshot
   initrd \"$boot/initrd.img-$kernel\"
 }"
@@ -79,7 +79,7 @@ header_menu() {
     IFS='|' read -r list number kernel flags boot <<<"$each"
     [[ -n ${whys[$number]} ]] || exit 1
     title="${whens[$number]}  ·  ${whys[$number]}  ·  ${labels[$kernel]}"
-    entry "$title" "$number" "$kernel" "$flags" "$boot"
+    entry "$title" "$number" "$kernel" "$flags" "$boot" "${whens[$number]}"
     if [[ $list == others ]]; then
       others+="  ${text//$'\n'/$'\n'  }"$'\n'
     else

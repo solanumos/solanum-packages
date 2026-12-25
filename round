@@ -19,13 +19,15 @@ try)
   exec "$here/try" "$@"
   ;;
 "" | everyone) [[ $# -lt 2 ]] || does=usage ;;
-go) [[ $# -lt 3 && ( -z $asked || $asked =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ) ]] || does=usage ;;
+go | hold) [[ $# -lt 3 && ( -z $asked || $asked =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $* == "hold no" ) ]] || does=usage ;;
 *) does=usage ;;
 esac
 [[ $does != usage ]] || {
   echo "usage: round, which says where the next version stands and what comes next" >&2
   echo "       round go [VERSION], which does all it can and stops where it needs you" >&2
   echo "       round everyone, which gives everyone what the testers have" >&2
+  echo "       round hold [VERSION], which takes back a bad version, and gives out the list from before it again" >&2
+  echo "       round hold no, which puts the lists back as they were, before anything goes out" >&2
   echo "       round try [FOLDER], which shows a whole round with made-up packages and keys" >&2
   exit 1
 }
@@ -56,6 +58,7 @@ short() {
 }
 me="$(short "$here/round")"
 on="${does:-go}${asked:+ $asked}"
+keeps="Whoever has it keeps it until the next version, and nobody else gets it. Once it's mended in its repository, or the change undone there, $me go makes the next version."
 ours() {
   git --no-optional-locks -C "$repos/$1" "${@:2}"
 }
@@ -121,6 +124,9 @@ packages_of() {
   while read -r control; do
     ours "$1" show "$2:$control" | sed -n 's/^Package: *//p'
   done < <(ours "$1" ls-tree -r --name-only "$2" package/ | grep -E '^package/([^/]+/)?control$')
+}
+sent_before() {
+  compgen -G "$folder/.published/lists/*/$(shasum -a 256 <"$folder/dists/$1/main/binary-amd64/Packages" | cut -d ' ' -f 1)" >/dev/null
 }
 signed() {
   gpgv --keyring "$scratch/keyring" --output - "$folder/dists/$1/InRelease" 2>/dev/null | cmp -s - "$folder/dists/$1/Release"
@@ -282,6 +288,43 @@ look() {
 files() {
   awk '{ print $3 }' "$1" | LC_ALL=C sort
 }
+relist() {
+  files "$scratch/$2" >"$scratch/list"
+  cat "$scratch/list" >"$folder/releases/$3"
+  "$here/index" "$3" "$1" </dev/null
+}
+newest() {
+  local suite
+  for suite in "$@"; do
+    cat "$folder/.published/lists/$suite"/* /dev/null
+  done | awk '/^Package: / { name = $2 } /^Version: / && name == "solanum" { print $2 }' | highest
+}
+held() {
+  local newest
+  newest="$(newest "$1")"
+  [[ ! -s $scratch/$2.$1 ]] || ! older "$(given "$2.$1")" "$newest" || echo "$newest"
+}
+taken_back() {
+  local suite
+  for suite in "$name" "$name-next"; do
+    older "$(given "listed.$suite")" "$(given "online.$suite")" && [[ -n $(held "$suite" listed) ]] || continue
+    given "online.$suite"
+    break
+  done
+}
+list_before() {
+  local commit packages="dists/$name/main/binary-amd64/Packages"
+  while read -r commit; do
+    git --no-optional-locks -C "$served" show "$commit:$packages" >"$scratch/file" 2>/dev/null || continue
+    rows "$scratch/file" >"$scratch/before"
+    ! older "$(given before)" "$1" || return 0
+  done < <(git --no-optional-locks -C "$served" log --format=%H refs/remotes/origin/main -- "$packages" 2>/dev/null)
+  return 1
+}
+can_go_back() {
+  [[ -s $scratch/online.$name-next && -s $scratch/online.$name && -z $(held "$name-next" online) ]] || return 1
+  ! cmp -s "$scratch/online.$name-next" "$scratch/online.$name" || list_before "$(given "online.$name")"
+}
 agent_has() {
   "$here/signers" "$scratch/signers" >/dev/null || exit 1
   [[ $(ssh-add -L 2>/dev/null) == *" $(awk 'NR == 1 { print $4 }' "$scratch/signers")"* ]]
@@ -362,6 +405,7 @@ there() {
 }
 tags_out() {
   local repo library
+  [[ $does != hold ]] || return 0
   awk '$3 == "yes" && $7 == "no" { print $1, "v" $2 }' "$scratch/facts"
   [[ -f $scratch/remote/solanum-common.at ]] || return 0
   while read -r repo; do
@@ -404,7 +448,10 @@ decide() {
   [[ -z $open ]] || coming="$(next_version)"
   branch="$(git -C "$here" symbolic-ref -q --short HEAD)" || branch="no branch"
   dirty="$(git --no-optional-locks -C "$here" status --porcelain -uall | grep -vE "^.. (releases/$name\.toml|$texts/[^/]+)\$" || true)"
-  if [[ $branch != main || $here != "$(cd "$repos/solanum-packages" 2>/dev/null && pwd)" ]]; then
+  bad="$(taken_back)"
+  if [[ -n $bad ]]; then
+    step=hold why="It's begun, and computers still get $bad. If you don't want it any more, $me hold no puts the lists back." who=you types="$me hold"
+  elif [[ $branch != main || $here != "$(cd "$repos/solanum-packages" 2>/dev/null && pwd)" ]]; then
     step=stuck why="A round is made in $(short "$repos/solanum-packages"), on main. This is $(short "$here"), on $branch."
   elif [[ -n $dirty ]]; then
     step=stuck why="solanum-packages has changes nobody committed. Commit them or put them away: $(cut -c 4- <<<"$dirty" | joined)."
@@ -439,7 +486,7 @@ decide() {
       step=build why="These aren't built yet: $(those 8 no | joined)."
       [[ -n $(those 8 no) ]] || why="What was built last isn't $whole."
     fi
-  elif ! cmp -s <(files "$scratch/listed.$name-next") "$folder/releases/$name"; then
+  elif ! cmp -s <(files "$scratch/listed.$name-next") "$folder/releases/$name" && [[ $(held "$name-next" listed) != "$whole" ]]; then
     step=list why="The testers' list doesn't name what was built last."
   elif [[ -n $(unsigned) ]]; then
     step=sign why="A computer takes only a list that you signed." who=you types="$(sign_line) && $me go"
@@ -452,7 +499,9 @@ decide() {
   elif [[ -z $seen ]] && { [[ $does == go ]] || ! arrived; }; then
     step=there why="It was sent, and only a look from outside shows what they get."
   elif ! cmp -s "$scratch/clone.$name-next" "$scratch/clone.$name"; then
-    step=everyone why="The testers have $(given "clone.$name-next"), everyone $(given "clone.$name"). Say it's good once you tried it yourself." who=you types="$me everyone"
+    step=everyone why="The testers have $(given "clone.$name-next"), everyone $(given "clone.$name"). Say it's good once you tried it yourself. If it isn't, $me hold takes it back." who=you types="$me everyone"
+  elif [[ -n $(held "$name-next" listed) ]]; then
+    step=held why="$keeps"
   else
     step=done why="Everyone has $whole, and nothing waits."
   fi
@@ -476,7 +525,7 @@ sign_line() {
 }
 
 show() {
-  local repo version tagged stands open count online built note suite here_has there_has state library quiet=0
+  local repo version tagged stands open count online built note suite here_has there_has state back library quiet=0
   while read -r repo version tagged stands open count online built; do
     note=""
     [[ $open == no ]] || note="changed after $version"
@@ -512,9 +561,12 @@ show() {
     ! signed "$suite" || state="signed"
     here_has="$(given "listed.$suite")"
     there_has="$(given "online.$suite")"
+    back="$(held "$suite" online)"
+    [[ -z $back || -n $(held "$suite" clone) ]] || back=""
     if [[ $suite == *-next ]]; then printf 'Testers '; else printf 'Everyone '; fi
-    echo "($suite): $there_has online; here $here_has, $(wc -l <"$scratch/listed.$suite" | tr -d ' ') packages, $state$([[ $state != signed ]] || sent "$suite" || echo ", not sent")"
+    echo "($suite): $there_has online${back:+, $back held back}; here $here_has, $(wc -l <"$scratch/listed.$suite" | tr -d ' ') packages, $state$([[ $state != signed ]] || sent "$suite" || echo ", not sent")"
   done
+  [[ $step == everyone || $step == hold ]] || ! can_go_back || echo "If $(given "online.$name-next") turns out bad: $me hold"
   [[ -f $scratch/remote/$name.page ]] || echo "$address doesn't answer, so nobody looked at what computers get"
   [[ ! -d $served/pool ]] || echo "The package source holds $(du -sk "$served/pool" | awk '{ print int($1 / 1024) }') MB, and GitHub gives it 1000"
   if [[ -s $(text "$coming") ]]; then
@@ -544,6 +596,8 @@ said() {
   send) echo "Try the lists, and send them" ;;
   there) echo "See whether computers get it" ;;
   everyone) echo "Give everyone $(given "clone.$name-next")" ;;
+  hold) echo "Hold back $bad" ;;
+  held) echo "$(held "$name-next" listed) is held back" ;;
   done) echo "Nothing to do" ;;
   esac
 }
@@ -624,7 +678,7 @@ send_mains() {
   done
 }
 send() {
-  local suite repo tag said=0 lists what
+  local suite repo tag said=0 lists what tries=""
   lists="$(unsent)"
   echo "This goes out:"
   tags_out | while read -r repo tag; do
@@ -635,16 +689,16 @@ send() {
     echo "  the list $suite, $what, to $(git -C "$served" remote get-url origin)"
     LC_ALL=C join -a 1 -e nothing -o 0,1.2,2.2 "$scratch/listed.$suite" "$scratch/clone.$suite" |
       awk '$2 != $3 { print "    " $1 " " $2 ($3 == "nothing" ? ", new" : ", was " $3); n++ } END { if (!n) print "    the same packages as before" }'
+    cmp -s "$scratch/listed.$suite" "$scratch/clone.$suite" || { [[ $does == hold ]] && sent_before "$suite"; } || tries="$tries $suite"
   done
   [[ -n $lists || $source != ahead ]] || echo "  $(git -C "$served" log -1 --format=%s), to $(git -C "$served" remote get-url origin)"
-  [[ -z $lists ]] || echo "First it's installed and updated to in a container, and it goes out only if that works."
+  [[ -z $tries ]] || echo "First it's installed and updated to in a container, and it goes out only if that works."
   ask "Send it?" || said=$?
   ((said != 1)) || {
     why="Nothing was sent."
     stop
   }
-  for suite in $lists; do
-    ! cmp -s "$scratch/listed.$suite" "$scratch/clone.$suite" || continue
+  for suite in $tries; do
     echo "Installing $suite, and updating to it, which takes some minutes"
     "$here/check" "$suite" </dev/null >"$scratch/check" 2>&1 || {
       cat "$scratch/check" >&2
@@ -653,13 +707,14 @@ send() {
     grep "^$suite: " "$scratch/check" || true
   done
   ((said == 0)) || {
-    why="It installs and updates as it should. Nothing was sent, since that needs your yes."
+    why="${tries:+It installs and updates as it should. }Nothing was sent, since that needs your yes."
     stop
   }
   if [[ -n $lists ]]; then
     "$here/publish" "$served"
     what="SolanumOS $(given "listed.$name-next") for testers"
     cmp -s "$scratch/listed.$name" "$scratch/clone.$name" || what="SolanumOS $(given "listed.$name")"
+    [[ $does != hold ]] || what="Hold back SolanumOS $bad"
     git -C "$served" add -- dists pool
     git -C "$served" diff --cached --quiet || git -C "$served" commit -q -m "$what"
   fi
@@ -693,14 +748,17 @@ act() {
   there) there ;;
   esac
 }
-everyone() {
+fresh() {
   look
   decide
-  if [[ $source == behind ]]; then
-    git -C "$served" pull -q --ff-only origin main
-    look
-    decide
-  fi
+  [[ $source == behind ]] || return 0
+  git -C "$served" pull -q --ff-only origin main
+  look
+  decide
+}
+everyone() {
+  fresh
+  [[ $step != hold ]] || stop
   [[ -s $scratch/online.$name-next ]] || fail "The testers have no list yet, so there's nothing to give everyone. $me go comes first"
   if cmp -s "$scratch/online.$name-next" "$scratch/online.$name"; then
     echo "Everyone has $(given "online.$name") already, the same as the testers"
@@ -709,9 +767,7 @@ everyone() {
   fi
   if ! cmp -s "$scratch/listed.$name" "$scratch/online.$name-next"; then
     echo "Everyone's list becomes the testers', with solanum $(given "online.$name-next")"
-    files "$scratch/online.$name-next" >"$scratch/list"
-    cat "$scratch/list" >"$folder/releases/$name-next"
-    "$here/index" "$name-next" "$name" </dev/null
+    relist "$name" "online.$name-next" "$name-next"
     look
     decide
   fi
@@ -722,6 +778,71 @@ everyone() {
   step=send types="$me everyone"
   send
   there
+  echo "If $(given "listed.$name") turns out bad: $me hold"
+}
+hold() {
+  local all next newest from who=everyone suites="$name-next" suite wanted
+  fresh
+  if [[ $asked == no ]]; then
+    [[ $step == hold ]] || fail "No version is about to be held back, so the lists stay as they are"
+    git -C "$served" archive refs/remotes/origin/main "dists/$name" "dists/$name-next" | tar -x -C "$folder"
+    echo "The lists are as they were, and computers still get $bad"
+    exit 0
+  fi
+  all="$(given "online.$name")" next="$(given "online.$name-next")" newest="$(newest "$name" "$name-next")"
+  [[ -n $newest && -s $scratch/online.$name ]] || fail "Everyone has no list yet, so there's none to go back to"
+  from="${asked:-$newest}"
+  if [[ -z $asked && $step == hold ]]; then
+    cp "$scratch/listed.$name" "$scratch/before"
+    [[ $bad == "$all" ]] || who=testers
+  elif [[ -z $asked && $next == "$newest" && $next != "$all" ]] && list_before "$all"; then
+    echo "The testers have $next, everyone $all. Which one is bad?"
+    echo "If it's $next, type this, and the testers get $all again:"
+    echo "  $me hold $next"
+    echo "If it's $all, type this, and everyone gets $(given before) again, while the testers keep $next:"
+    echo "  $me hold $all"
+    exit 0
+  elif ! older "$all" "$from"; then
+    list_before "$from" || fail "There's no list from before $from, so there's none to go back to"
+  elif [[ $next == "$from" ]] || { older "$from" "$next" && older "$(newest "$name")" "$from"; }; then
+    who=testers
+  elif older "$newest" "$from" || { older "$next" "$from" && ! older "$(given "clone.$name-next")" "$from"; }; then
+    fail "$from never went out, so there's nothing to take back. The testers have $next, everyone $all"
+  else
+    echo "$from is held back already. $keeps"
+    ! list_before "$all" || echo "If $all is bad too: $me hold $all"
+    there
+    exit 0
+  fi
+  if [[ $who == testers ]]; then
+    cp "$scratch/online.$name" "$scratch/before"
+    bad="$next"
+    echo "The testers get $(given before) again instead of $bad, the same as everyone."
+  elif cmp -s "$scratch/online.$name-next" "$scratch/online.$name"; then
+    bad="$all" suites="$name $name-next"
+    echo "Everyone and the testers get $(given before) again instead of $bad."
+  else
+    bad="$all" suites="$name"
+    echo "Everyone gets $(given before) again instead of $bad. The testers keep $next."
+  fi
+  echo "Whoever has $bad already keeps it until the next version, and nothing is removed from any computer."
+  echo "Nobody else gets it, except a computer that has fetched the list with it already and installs it within a day."
+  for suite in "$name" "$name-next"; do
+    wanted="online.$suite"
+    [[ " $suites " != *" $suite "* ]] || wanted=before
+    cmp -s "$scratch/listed.$suite" "$scratch/$wanted" || relist "$suite" "$wanted" "$name-before"
+  done
+  look
+  decide
+  types="$me $on"
+  if [[ -n $(unsigned) ]]; then
+    step=sign why="A computer takes only a list that you signed." types="$(sign_line) && $types"
+    stop
+  fi
+  send
+  there
+  echo
+  echo "$bad is held back. $keeps"
 }
 
 case "$does" in
@@ -730,8 +851,8 @@ case "$does" in
   decide
   show
   echo
-  [[ $step != done ]] || {
-    echo "Nothing to do. $why"
+  [[ $step != held && $step != done ]] || {
+    echo "$(said). $why"
     exit 0
   }
   echo "Next: $(said)"
@@ -751,15 +872,15 @@ go)
     look
     decide
     if [[ -n $asked ]] && { [[ $coming != "$asked" ]] || older "$asked" "$whole"; }; then
-      fail "This can't be $asked: $([[ $step == done ]] && echo "nothing has changed since $whole" || echo "a version only goes up from $whole, and one that's begun keeps its number")"
+      fail "This can't be $asked: $([[ $step == held || $step == done ]] && echo "nothing has changed since $whole" || echo "a version only goes up from $whole, and one that's begun keeps its number")"
     fi
     case "$step" in
-    done)
+    held | done)
       echo
-      echo "Nothing to do. $why"
+      echo "$(said). $why"
       exit 0
       ;;
-    key | sign | everyone) stop ;;
+    hold | key | sign | everyone) stop ;;
     esac
     [[ $step != "$before" ]] || fail "That ran, and still it's the next step: $(said). $why"
     before="$step"
@@ -767,4 +888,5 @@ go)
   done
   ;;
 everyone) everyone ;;
+hold) hold ;;
 esac

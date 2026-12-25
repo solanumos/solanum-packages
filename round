@@ -1,0 +1,638 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repos="${SOLANUM_REPOS:-$(dirname "$here")}"
+folder="${SOLANUM_REPOSITORY:-$HOME/Developer/solanum-work/repository}"
+served="${SOLANUM_SERVED:-$HOME/Developer/solanum-work/packages}"
+loads="${SOLANUM_RELEASE_KEY:-$HOME/.ssh/solanum-release}"
+key="$here/package/solanum-repository/files/usr/share/keyrings/solanum.asc"
+texts=package/solanum/files/usr/share/solanum/whats-new
+does="${1:-}"
+asked="${2:-}"
+case "$does" in
+try)
+  shift
+  exec "$here/try" "$@"
+  ;;
+"" | everyone) [[ $# -lt 2 ]] || does=usage ;;
+go) [[ $# -lt 3 && ( -z $asked || $asked =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ) ]] || does=usage ;;
+*) does=usage ;;
+esac
+[[ $does != usage ]] || {
+  echo "usage: round, which says where the next version stands and what comes next" >&2
+  echo "       round go [VERSION], which does all it can and stops where it needs you" >&2
+  echo "       round everyone, which gives everyone what the testers have" >&2
+  echo "       round try [FOLDER], which shows a whole round with made-up packages and keys" >&2
+  exit 1
+}
+for command in git gpg gpgv; do
+  command -v "$command" >/dev/null || {
+    echo "round needs $command" >&2
+    exit 1
+  }
+done
+name="$(sed -n 's/^Suites: *//p' "$here/package/solanum-repository/files/etc/apt/sources.list.d/solanum.sources")"
+list="$here/releases/$name.toml"
+[[ -n $name && -f $list ]] || {
+  echo "there's no $list, which names the version of each repository" >&2
+  exit 1
+}
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/solanum-round.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+before=""
+gpg --dearmor <"$key" >"$scratch/keyring" 2>/dev/null
+
+short() {
+  local path
+  path="$(printf '%q' "$1")"
+  [[ $path != "$HOME"/* ]] || path="~${path#"$HOME"}"
+  printf '%s' "$path"
+}
+me="$(short "$here/round")"
+ours() {
+  git --no-optional-locks -C "$repos/$1" "${@:2}"
+}
+commit_of() {
+  ours "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null
+}
+version_of() {
+  sed -nE "s/^$1 *= *\"v([^\"]+)\" *$/\1/p" "$list"
+}
+value() {
+  awk -v repo="$1" -v column="$2" '$1 == repo { print $column }' "$scratch/facts"
+}
+those() {
+  awk -v column="$1" -v wanted="$2" '$column == wanted { print $1 }' "$scratch/facts"
+}
+rows() {
+  awk '/^Package: / { name = $2 } /^Version: / { version = $2 } /^Filename: / { print name, version, $2 }' "$1" 2>/dev/null | LC_ALL=C sort || true
+}
+given() {
+  local version
+  version="$(awk '$1 == "solanum" { print $2 }' "$scratch/$1")"
+  echo "${version:-nothing yet}"
+}
+joined() {
+  paste -s -d , - | sed 's/,/, /g'
+}
+paths_of() {
+  if [[ $1 == solanum-packages ]]; then
+    printf '%s\n' package ":!$texts"
+  else
+    printf '%s\n' . ':!README.md'
+  fi
+}
+since() {
+  local paths=() path
+  while read -r path; do paths+=("$path"); done < <(paths_of "$1")
+  ours "$1" log --no-merges --format='%s' "$2..refs/heads/main" -- "${paths[@]}"
+}
+same() {
+  local paths=() path
+  while read -r path; do paths+=("$path"); done < <(paths_of "$1")
+  ours "$1" diff --quiet "$2" refs/heads/main -- "${paths[@]}"
+}
+packages_of() {
+  local control
+  while read -r control; do
+    ours "$1" show "$2:$control" | sed -n 's/^Package: *//p'
+  done < <(ours "$1" ls-tree -r --name-only "$2" package/ | grep -E '^package/([^/]+/)?control$')
+}
+signed() {
+  gpgv --keyring "$scratch/keyring" --output - "$folder/dists/$1/InRelease" 2>/dev/null | cmp -s - "$folder/dists/$1/Release"
+}
+sent() {
+  local file
+  for file in Release InRelease main/binary-amd64/Packages; do
+    git --no-optional-locks -C "$served" show "HEAD:dists/$1/$file" 2>/dev/null | cmp -s - "$folder/dists/$1/$file" || return 1
+    cmp -s "$folder/.published/$1/$file" "$folder/dists/$1/$file" || return 1
+  done
+}
+
+remotes() {
+  local repo job all="" waited=0
+  rm -rf "$scratch/remote"
+  mkdir "$scratch/remote"
+  for repo in $(cut -d ' ' -f 1 "$scratch/names") ""; do
+    (
+      where="$served"
+      [[ -z $repo ]] || where="$repos/$repo"
+      GIT_TERMINAL_PROMPT=0 git -C "$where" ls-remote origin refs/heads/main 'refs/tags/*' >"$scratch/remote/$repo.new" 2>/dev/null &&
+        mv "$scratch/remote/$repo.new" "$scratch/remote/$repo.at"
+    ) </dev/null &
+    all="$all $!"
+  done
+  while ((waited < 100)) && [[ -n $(jobs -r) ]]; do
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  for job in $all; do
+    kill "$job" 2>/dev/null || true
+    wait "$job" 2>/dev/null || true
+  done
+}
+main_at() {
+  awk '$2 == "refs/heads/main" { print $1 }' "$scratch/remote/$1.at"
+}
+has_tag() {
+  grep -q "	refs/tags/$2\$" "$scratch/remote/$1.at"
+}
+standing() {
+  local main="$1" known="$2" there="$3" where="$4"
+  if [[ $there != "$known" ]] && ! git -C "$where" cat-file -e "$there^{commit}" 2>/dev/null; then
+    echo behind
+  elif [[ $main == "$there" ]]; then
+    if [[ $known == "$there" ]]; then echo level; else echo behind; fi
+  elif git -C "$where" merge-base --is-ancestor "$there" "$main" 2>/dev/null; then
+    echo ahead
+  else
+    echo behind
+  fi
+}
+
+look() {
+  local repo version tag main there known stands tagged base count open built online library suite package file
+  sed -nE 's/^([a-z0-9][a-z0-9-]*) *= *"v([^"]+)" *$/\1 \2/p' "$list" >"$scratch/names"
+  while read -r repo version; do
+    [[ -n $(commit_of "$repo" refs/heads/main) ]] || {
+      echo "$repos/$repo has no main, and releases/$name.toml names it" >&2
+      exit 1
+    }
+  done <"$scratch/names"
+  remotes
+  : >"$scratch/facts"
+  : >"$scratch/libraries"
+  : >"$scratch/expected"
+  number="$(ours solanum-common show refs/heads/main:Cargo.toml 2>/dev/null | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)" || number=""
+  while read -r repo version; do
+    tag="v$version"
+    main="$(commit_of "$repo" refs/heads/main)"
+    known="$(commit_of "$repo" refs/remotes/origin/main)" || known=none
+    there="$known"
+    [[ ! -f $scratch/remote/$repo.at ]] || there="$(main_at "$repo")"
+    stands="$(standing "$main" "$known" "${there:-none}" "$repos/$repo")"
+    online=unknown
+    if [[ -f $scratch/remote/$repo.at ]]; then
+      if has_tag "$repo" "$tag"; then online=yes; else online=no; fi
+    fi
+    tagged=no
+    open=no
+    if base="$(commit_of "$repo" "refs/tags/$tag")"; then
+      tagged=yes
+      same "$repo" "$base" || open=yes
+    else
+      base="$(ours "$repo" tag --merged refs/heads/main --list 'v[0-9]*' --sort=-v:refname | head -n 1)"
+    fi
+    : >"$scratch/since.$repo"
+    [[ -z $base ]] || since "$repo" "$base" >"$scratch/since.$repo"
+    count="$(wc -l <"$scratch/since.$repo" | tr -d ' ')"
+    library="$(ours "$repo" show refs/heads/main:package/common 2>/dev/null)" || library=-
+    if [[ $library != - ]]; then
+      if commit_of solanum-common "refs/tags/$library" >/dev/null; then
+        ours solanum-common diff --quiet "refs/tags/$library" refs/heads/main -- . ':!README.md' ':!package' || echo "$repo $library old" >>"$scratch/libraries"
+      elif [[ $library == "$number" ]]; then
+        echo "$repo $library untagged" >>"$scratch/libraries"
+      else
+        echo "$repo $library old" >>"$scratch/libraries"
+      fi
+    fi
+    built=no
+    if [[ $tagged == yes ]]; then
+      built=yes
+      while read -r package; do
+        file="$(grep -E "/${package}_$(tr - '~' <<<"$version")_[a-z0-9]+\.deb\$" "$folder/releases/$name" 2>/dev/null)" || file=""
+        echo "${file:-$package}" >>"$scratch/expected"
+        [[ -n $file && -f $folder/$file ]] || built=no
+      done < <(packages_of "$repo" "refs/tags/$tag")
+    fi
+    echo "$repo $version $tagged $stands $open $count $online $built" >>"$scratch/facts"
+  done <"$scratch/names"
+  LC_ALL=C sort -u -o "$scratch/expected" "$scratch/expected"
+  for suite in "$name-next" "$name"; do
+    rows "$folder/dists/$suite/main/binary-amd64/Packages" >"$scratch/listed.$suite"
+    git --no-optional-locks -C "$served" show "HEAD:dists/$suite/main/binary-amd64/Packages" >"$scratch/file" 2>/dev/null || : >"$scratch/file"
+    rows "$scratch/file" >"$scratch/clone.$suite"
+    git --no-optional-locks -C "$served" show "refs/remotes/origin/main:dists/$suite/main/binary-amd64/Packages" >"$scratch/file" 2>/dev/null || : >"$scratch/file"
+    rows "$scratch/file" >"$scratch/online.$suite"
+  done
+  whole="$(version_of solanum-packages)"
+  [[ -n $whole ]] || {
+    echo "$list doesn't name solanum-packages, whose version is the whole's" >&2
+    exit 1
+  }
+  source=nowhere
+  if main="$(git -C "$served" rev-parse -q --verify HEAD 2>/dev/null)"; then
+    known="$(git -C "$served" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || known=none
+    there="$known"
+    [[ ! -f $scratch/remote/.at ]] || there="$(main_at "")"
+    source="$(standing "$main" "$known" "${there:-none}" "$served")"
+    [[ -n $there && $there != none ]] || source=ahead
+  fi
+}
+
+files() {
+  awk '{ print $3 }' "$1" | LC_ALL=C sort
+}
+agent_has() {
+  "$here/signers" "$scratch/signers" >/dev/null || exit 1
+  [[ $(ssh-add -L 2>/dev/null) == *" $(awk 'NR == 1 { print $4 }' "$scratch/signers")"* ]]
+}
+unsigned() {
+  local release suite
+  for release in "$folder"/dists/*/Release; do
+    suite="$(basename "$(dirname "$release")")"
+    signed "$suite" || echo "$suite"
+  done | LC_ALL=C sort -r
+}
+unsent() {
+  local release suite
+  for release in "$folder"/dists/*/Release; do
+    suite="$(basename "$(dirname "$release")")"
+    sent "$suite" || echo "$suite"
+  done | LC_ALL=C sort -r
+}
+tags_out() {
+  local repo library
+  awk '$3 == "yes" && $7 == "no" { print $1, "v" $2 }' "$scratch/facts"
+  [[ -f $scratch/remote/solanum-common.at ]] || return 0
+  while read -r repo; do
+    ours "$repo" show "refs/tags/v$(value "$repo" 2):package/common" 2>/dev/null || true
+  done < <(those 3 yes) | sort -u | while read -r library; do
+    commit_of solanum-common "refs/tags/$library" >/dev/null || continue
+    has_tag solanum-common "$library" || echo "solanum-common $library"
+  done
+}
+next_version() {
+  local repo wanted="$whole" changed
+  changed="solanum-packages $(those 5 yes)"
+  if [[ $(value solanum-packages 3) == yes ]]; then
+    wanted="$(cut -d ' ' -f 2 "$scratch/names" | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1)"
+    wanted="${wanted%%-*}"
+    wanted="${wanted%.*}.$((${wanted##*.} + 1))"
+  fi
+  [[ -z $asked ]] || wanted="$asked"
+  while [[ -n $(for repo in $changed; do commit_of "$repo" "refs/tags/v$wanted"; done) ]]; do
+    wanted="${wanted%.*}.$((${wanted##*.} + 1))"
+  done
+  echo "$wanted"
+}
+library_next() {
+  if commit_of solanum-common "refs/tags/$number" >/dev/null; then
+    echo "${number%.*}.$((${number##*.} + 1))"
+  else
+    echo "$number"
+  fi
+}
+text() {
+  echo "$here/$texts/$1"
+}
+
+decide() {
+  local branch dirty open
+  step="" why="" who=nobody types=""
+  open="$(those 5 yes)"
+  coming="$whole"
+  [[ -z $open ]] || coming="$(next_version)"
+  branch="$(git -C "$here" symbolic-ref -q --short HEAD)" || branch="no branch"
+  dirty="$(git --no-optional-locks -C "$here" status --porcelain -uall | grep -vE "^.. (releases/$name\.toml|$texts/[^/]+)\$" || true)"
+  if [[ $branch != main || $here != "$(cd "$repos/solanum-packages" 2>/dev/null && pwd)" ]]; then
+    step=stuck why="A round is made in $(short "$repos/solanum-packages"), on main. This is $(short "$here"), on $branch."
+  elif [[ -n $dirty ]]; then
+    step=stuck why="solanum-packages has changes nobody committed. Commit them or put them away: $(cut -c 4- <<<"$dirty" | joined)."
+  elif [[ -n $(those 4 behind) ]]; then
+    step=level why="origin has other commits than main here: $(those 4 behind | joined)."
+  elif grep -q ' old$' "$scratch/libraries"; then
+    step=raise why="solanum-common changed, so everything built on it needs the new one: $(awk '$3 == "old" { print $1 }' "$scratch/libraries" | joined)."
+  elif [[ -n $open ]]; then
+    if [[ -s $(text "$coming") ]]; then
+      step=enter why="These have changes that no version has yet: $(joined <<<"$open")."
+    else
+      step=words why="Whoever gets $coming wants to know what's new in it."
+    fi
+  elif [[ $(value solanum-packages 3) == no && ! -s $(text "$whole") ]]; then
+    step=words why="Whoever gets $whole wants to know what's new in it."
+  elif [[ -n $(git --no-optional-locks -C "$here" status --porcelain -uall) ]]; then
+    step=enter why="The versions and what's new are written down, but not committed."
+  elif [[ -n $(those 4 ahead) ]]; then
+    step=mains why="These have commits that only this computer has: $(those 4 ahead | joined). A tag takes only what origin has too." who=you types="$me go"
+  elif [[ -n $(those 3 no) ]]; then
+    if agent_has; then
+      step=tag why="These have no signed tag yet: $(those 3 no | joined)." who=you types="$me go"
+    else
+      step=key why="The tags of $whole are signed with your release key, and it isn't loaded. It stays loaded for an hour." who=you
+      types="ssh-add -t 1h $(short "$loads") && $me go"
+    fi
+  elif [[ -n $(those 8 no) || $(cat "$folder/releases/$name" 2>/dev/null) != "$(cat "$scratch/expected")" ]]; then
+    if [[ -f $folder/dists/$name/Release ]] && ! grep -qx 'Acquire-By-Hash: yes' "$folder/dists/$name/Release" &&
+      cmp -s <(files "$scratch/listed.$name") "$folder/releases/$name"; then
+      step=keep why="The list everyone has isn't kept under its checksum yet, and a computer that still has the old signature looks for it there."
+    else
+      step=build why="These aren't built yet: $(those 8 no | joined)."
+      [[ -n $(those 8 no) ]] || why="What was built last isn't $whole."
+    fi
+  elif ! cmp -s <(files "$scratch/listed.$name-next") "$folder/releases/$name"; then
+    step=list why="The testers' list doesn't name what was built last."
+  elif [[ -n $(unsigned) ]]; then
+    step=sign why="A computer takes only a list that you signed." who=you types="$(sign_line) && $me go"
+  elif [[ $source == nowhere ]]; then
+    step=stuck why="There's no clone of the package source in $(short "$served")."
+  elif [[ $source == behind ]]; then
+    step=fetch why="The package source has commits online that aren't in $(short "$served")."
+  elif [[ -n $(unsent) || $source == ahead || -n $(tags_out) ]]; then
+    step=send why="It's signed, and not all of it is online yet." who=you types="$me go"
+  elif ! cmp -s "$scratch/clone.$name-next" "$scratch/clone.$name"; then
+    step=everyone why="The testers have $(given "clone.$name-next"), everyone $(given "clone.$name"). Say it's good once you tried it yourself." who=you types="$me everyone"
+  else
+    step=done why="Everyone has $whole, and nothing waits."
+  fi
+}
+sign_line() {
+  local suite line=""
+  for suite in $(unsigned); do
+    line="$line${line:+ && }$(short "$here/sign") $suite"
+  done
+  echo "$line"
+}
+
+show() {
+  local repo version tagged stands open count online built note suite here_has there_has state library quiet=0
+  while read -r repo version tagged stands open count online built; do
+    note=""
+    [[ $open == no ]] || note="changed after $version"
+    if [[ $tagged == no ]]; then
+      note="$version entered, no tag yet"
+    elif [[ $online == no ]]; then
+      note="${note:+$note, }$version tagged, only here"
+      [[ $built == yes ]] || note="$note, not built"
+    elif [[ $built == no ]]; then
+      note="${note:+$note, }$version tagged, not built"
+    fi
+    case "$stands" in
+    ahead) note="${note:+$note, }commits only here" ;;
+    behind) note="${note:+$note, }not what origin has" ;;
+    esac
+    library="$(awk -v repo="$repo" '$1 == repo && $3 == "old" { print $2 }' "$scratch/libraries")"
+    [[ -z $library ]] || note="${note:+$note, }built on solanum-common $library, which has changed"
+    if [[ -z $note ]]; then
+      quiet=$((quiet + 1))
+      continue
+    fi
+    echo "$repo: $note"
+    [[ $open == no && $tagged == yes ]] || sed 's/^/    /' "$scratch/since.$repo"
+  done <"$scratch/facts"
+  ((quiet == 0)) || echo "$quiet of $(wc -l <"$scratch/facts" | tr -d ' ') repositories have nothing new"
+  echo
+  for suite in "$name-next" "$name"; do
+    state="not signed"
+    [[ -f $folder/dists/$suite/Release ]] || state="no list yet"
+    ! signed "$suite" || state="signed"
+    here_has="$(given "listed.$suite")"
+    there_has="$(given "online.$suite")"
+    if [[ $suite == *-next ]]; then printf 'Testers '; else printf 'Everyone '; fi
+    echo "($suite): $there_has online; here $here_has, $(wc -l <"$scratch/listed.$suite" | tr -d ' ') packages, $state$([[ $state != signed ]] || sent "$suite" || echo ", not sent")"
+  done
+  [[ ! -d $served/pool ]] || echo "The package source holds $(du -sk "$served/pool" | awk '{ print int($1 / 1024) }') MB, and GitHub gives it 1000"
+  if [[ -s $(text "$coming") ]]; then
+    echo "What's new in $coming: $(grep -c . "$(text "$coming")") sentences"
+  elif [[ $step != stuck && $(value solanum-packages 3) == no || -n $(those 5 yes) ]]; then
+    echo "What's new in $coming: nothing written"
+  fi
+  [[ -z $(find "$scratch/remote" -name '*.new') ]] ||
+    echo "Not every origin answered, so some of this is from the last fetch"
+}
+said() {
+  case "$step" in
+  stuck) echo "Something is in the way" ;;
+  level) echo "Bring main level with origin" ;;
+  raise) echo "Give solanum-common the version $(library_next), and build the others on it" ;;
+  words) echo "Write down what's new in $coming" ;;
+  enter) echo "Enter $coming in releases/$name.toml" ;;
+  mains) echo "Send the new commits to origin" ;;
+  key) echo "Load the release key" ;;
+  tag) echo "Sign the tags of $whole" ;;
+  keep) echo "Keep everyone's list under its checksum too" ;;
+  build) echo "Build $whole" ;;
+  list) echo "Write the testers' list" ;;
+  sign) echo "Sign the lists" ;;
+  fetch) echo "Fetch the package source" ;;
+  send) echo "Try the lists, and send them" ;;
+  everyone) echo "Give everyone $(given "clone.$name-next")" ;;
+  done) echo "Nothing to do" ;;
+  esac
+}
+stop() {
+  echo
+  echo "Your turn: $(said)"
+  echo "$why"
+  echo "Type this:"
+  echo "  $types"
+  exit 0
+}
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+ask() {
+  local answer
+  printf '%s [y/N] ' "$1"
+  read -r answer || {
+    echo
+    return 2
+  }
+  [[ $answer == [yY]* ]]
+}
+
+write_words() {
+  local repo line words=""
+  echo "What's new in $coming, for the people who get it?"
+  echo "One plain sentence for each change, each on its own line, and an empty line at the end."
+  echo "These are the changes:"
+  for repo in $(those 5 yes) $(those 3 no); do
+    sed -E "/^(Set the version to|Build on solanum-common) /d; s/^/  $repo: /" "$scratch/since.$repo"
+  done | sort -u
+  while printf '> ' && read -r line && [[ -n $line ]]; do
+    words="$words$line"$'\n'
+  done
+  echo
+  [[ -n $words ]] || {
+    who=you types="$me go${asked:+ $asked}"
+    why="$why Or write it into $(short "$(text "$coming")"), one sentence on each line."
+    stop
+  }
+  mkdir -p "$(dirname "$(text "$coming")")"
+  printf '%s' "$words" >"$(text "$coming")"
+}
+enter() {
+  local repo
+  for repo in solanum-packages $(those 5 yes); do
+    [[ -n $(those 5 yes) ]] || break
+    sed -E "s/^($repo *= *\")v[^\"]+\"/\1v$coming\"/" "$list" >"$scratch/list"
+    cat "$scratch/list" >"$list"
+  done
+  git -C "$here" add -- "releases/$name.toml" "$texts"
+  git -C "$here" commit -q -m "Enter $coming" -- "releases/$name.toml" "$texts"
+}
+raise_all() {
+  local repo trees=()
+  for repo in solanum-common $(awk '$3 == "old" { print $1 }' "$scratch/libraries"); do
+    [[ $(ours "$repo" symbolic-ref -q --short HEAD) == main ]] || fail "$repos/$repo has another branch out than main, so nothing was raised"
+    trees+=("$repos/$repo")
+  done
+  "$here/raise" "$(library_next)" "${trees[@]}" </dev/null
+}
+send_mains() {
+  local repo
+  echo "This goes out:"
+  for repo in $(those 4 ahead); do
+    echo "  $repo's main, to $(ours "$repo" remote get-url origin)"
+    ours "$repo" log --format='    %s' refs/remotes/origin/main..refs/heads/main
+  done
+  ask "Send these commits?" || {
+    why="Nothing was sent. $why"
+    stop
+  }
+  for repo in $(those 4 ahead); do
+    git -C "$repos/$repo" push -q origin refs/heads/main:refs/heads/main || fail "$repo's main wasn't sent, and git says why above. The rest waits, and round go goes on from here"
+  done
+}
+send() {
+  local suite repo tag said=0 lists what
+  lists="$(unsent)"
+  echo "This goes out:"
+  tags_out | while read -r repo tag; do
+    echo "  the tag $tag of $repo, to $(ours "$repo" remote get-url origin)"
+  done
+  for suite in $lists; do
+    if [[ $suite == *-next ]]; then what="to the testers"; else what="to everyone"; fi
+    echo "  the list $suite, $what, to $(git -C "$served" remote get-url origin)"
+    LC_ALL=C join -a 1 -e nothing -o 0,1.2,2.2 "$scratch/listed.$suite" "$scratch/clone.$suite" |
+      awk '$2 != $3 { print "    " $1 " " $2 ($3 == "nothing" ? ", new" : ", was " $3); n++ } END { if (!n) print "    the same packages as before" }'
+  done
+  [[ -n $lists || $source != ahead ]] || echo "  $(git -C "$served" log -1 --format=%s), to $(git -C "$served" remote get-url origin)"
+  [[ -z $lists ]] || echo "First it's installed and updated to in a container, and it goes out only if that works."
+  ask "Send it?" || said=$?
+  ((said != 1)) || {
+    why="Nothing was sent."
+    stop
+  }
+  for suite in $lists; do
+    ! cmp -s "$scratch/listed.$suite" "$scratch/clone.$suite" || continue
+    echo "Installing $suite, and updating to it, which takes some minutes"
+    "$here/check" "$suite" </dev/null >"$scratch/check" 2>&1 || {
+      cat "$scratch/check" >&2
+      fail "$suite doesn't install or update as it should, and check says why above, so nothing was sent. Mend it in its repository, and round go makes the next version of it"
+    }
+    grep "^$suite: " "$scratch/check" || true
+  done
+  ((said == 0)) || {
+    why="It installs and updates as it should. Nothing was sent, since that needs your yes."
+    stop
+  }
+  if [[ -n $lists ]]; then
+    "$here/publish" "$served"
+    what="SolanumOS $(given "listed.$name-next") for testers"
+    cmp -s "$scratch/listed.$name" "$scratch/clone.$name" || what="SolanumOS $(given "listed.$name")"
+    git -C "$served" add -- dists pool
+    git -C "$served" diff --cached --quiet || git -C "$served" commit -q -m "$what"
+  fi
+  tags_out >"$scratch/tags"
+  while read -r repo tag; do
+    git -C "$repos/$repo" push -q origin "refs/tags/$tag" </dev/null || fail "the tag $tag of $repo wasn't sent, and git says why above. The packages wait too, and round go goes on from here"
+  done <"$scratch/tags"
+  git -C "$served" push -q origin HEAD:refs/heads/main || fail "the package source wasn't sent, and git says why above. round go goes on from here"
+  echo "Sent. Computers find it within a day, or at once with Update now"
+}
+
+act() {
+  echo
+  echo "$(said). $why"
+  case "$step" in
+  stuck) exit 1 ;;
+  level) "$here/level" "$name" </dev/null | { grep -v ' was level already: ' || true; } ;;
+  raise) raise_all ;;
+  words) write_words ;;
+  enter) enter ;;
+  mains) send_mains ;;
+  tag) "$here/tag" "$name" || stop ;;
+  keep) "$here/index" "$name" "$name" </dev/null ;;
+  build) "$here/release" "$name" new </dev/null ;;
+  list) "$here/index" "$name" </dev/null ;;
+  fetch) git -C "$served" pull -q --ff-only origin main ;;
+  send) send ;;
+  esac
+}
+everyone() {
+  look
+  decide
+  if [[ $source == behind ]]; then
+    git -C "$served" pull -q --ff-only origin main
+    look
+    decide
+  fi
+  [[ -s $scratch/online.$name-next ]] || fail "The testers have no list yet, so there's nothing to give everyone. $me go comes first"
+  if cmp -s "$scratch/online.$name-next" "$scratch/online.$name"; then
+    echo "Everyone has $(given "online.$name") already, the same as the testers"
+    exit 0
+  fi
+  if ! cmp -s "$scratch/listed.$name" "$scratch/online.$name-next"; then
+    echo "Everyone's list becomes the testers', with solanum $(given "online.$name-next")"
+    files "$scratch/online.$name-next" >"$scratch/list"
+    cat "$scratch/list" >"$folder/releases/$name-next"
+    "$here/index" "$name-next" "$name" </dev/null
+    look
+    decide
+  fi
+  if [[ -n $(unsigned) ]]; then
+    step=sign why="A computer takes only a list that you signed." types="$(sign_line) && $me everyone"
+    stop
+  fi
+  step=send types="$me everyone"
+  send
+}
+
+case "$does" in
+"")
+  look
+  decide
+  show
+  echo
+  [[ $step != done ]] || {
+    echo "Nothing to do. $why"
+    exit 0
+  }
+  echo "Next: $(said)"
+  echo "$why"
+  if [[ $step == stuck ]]; then
+    exit 0
+  elif [[ $who == you ]]; then
+    echo "That's you. Type this:"
+    echo "  $types"
+  else
+    echo "That needs nobody, and this does it with all that follows, up to where it needs you:"
+    echo "  $me go"
+  fi
+  ;;
+go)
+  while :; do
+    look
+    decide
+    if [[ -n $asked && ($coming != "$asked" || $(printf '%s\n' "$whole" "$asked" | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1) != "$asked") ]]; then
+      fail "This can't be $asked: $([[ $step == done ]] && echo "nothing has changed since $whole" || echo "a version only goes up from $whole, and one that's begun keeps its number")"
+    fi
+    case "$step" in
+    done)
+      echo
+      echo "Nothing to do. $why"
+      exit 0
+      ;;
+    key | sign | everyone) stop ;;
+    esac
+    [[ $step != "$before" ]] || fail "That ran, and still it's the next step: $(said). $why"
+    before="$step"
+    act
+  done
+  ;;
+everyone) everyone ;;
+esac

@@ -67,7 +67,7 @@ crate() {
   printf 'version = 4\n\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$1" >"$repos/$1/Cargo.lock"
 }
 
-echo "Making a small world in $folder: five made-up repositories, two new keys, and version 1.0.0 that everyone has. This takes a minute."
+echo "Making a small world in $folder: five made-up repositories, two new keys, and version 1.0.0 that everyone has. This takes some minutes."
 for repo in solanum-common solanum-clock solanum-paper solanum-ink solanum-packages; do
   born "$repo"
 done
@@ -110,6 +110,7 @@ quiet "$tools/index" chert
 quiet "$tools/index" chert chert
 quiet agreed "$tools/sign" chert-next
 quiet agreed "$tools/sign" chert
+quiet "$tools/check" chert-next
 git init -q --bare -b main "$folder/origins/packages.git"
 git clone -q "$folder/origins/packages.git" "$SOLANUM_SERVED" 2>/dev/null
 quiet "$tools/publish" "$SOLANUM_SERVED"

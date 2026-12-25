@@ -115,13 +115,18 @@ try() {
     -v "$folder:/repository:ro" -v "$key:/check/solanum.asc:ro" -e SUITE="$suite" -e FROM="${2:-}" -e WAS="${3:-}" \
     solanum-suite timeout 900 bash -c 'cat >/tmp/check && exec bash /tmp/check </dev/null'
 }
+sum_of() {
+  shasum -a 256 <"$1" | cut -d ' ' -f 1
+}
 known="$folder/.published"
-tried=" $(shasum -a 256 <"$folder/dists/$suite/main/binary-amd64/Packages" | cut -d ' ' -f 1) "
+packages="$folder/dists/$suite/main/binary-amd64/Packages"
+this="$(sum_of "$packages")"
+tried=" $this "
 tries=(new)
 for list in "$known/lists/${suite%-next}"/* "$known/lists/$suite"/* "$known/${suite%-next}" "$known/$suite"; do
   [[ ! -d $list ]] || list="$list/main/binary-amd64/Packages"
   [[ -f $list ]] || continue
-  sum="$(shasum -a 256 <"$list" | cut -d ' ' -f 1)"
+  sum="$(sum_of "$list")"
   [[ $tried != *" $sum "* ]] || continue
   tried+="$sum "
   tries+=("update ${list#"$known/"} $sum")
@@ -137,4 +142,7 @@ for each in "${!tries[@]}"; do
   [[ -e $scratch/$each.passed ]] || status=1
 done
 ((${#tries[@]} > 1)) || echo "$suite: no update was tried, because this folder never published another list of it"
+grep -vxs "$this" "$folder/.checked" >"$scratch/checked" || true
+((status)) || [[ $(sum_of "$packages") != "$this" ]] || echo "$this" >>"$scratch/checked"
+cp "$scratch/checked" "$folder/.checked"
 exit "$status"

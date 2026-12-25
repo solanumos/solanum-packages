@@ -56,6 +56,10 @@ for release in "$folder"/dists/*/Release; do
     }
     echo "dists/$suite/$hashed" >>"$scratch/hashed"
   fi
+  compgen -G "$folder/.published/lists/*/$sum" >/dev/null || grep -qxs "$sum" "$folder/.checked" || {
+    echo "$suite's list hasn't passed check, so check $suite comes first" >&2
+    exit 1
+  }
   sed -n 's/^Filename: //p' "$packages" >>"$scratch/files"
   suites="$suites $suite"
 done

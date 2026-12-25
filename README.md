@@ -47,7 +47,7 @@ The words for version 1.0.1 are the file `package/solanum/files/usr/share/solanu
 | `index` | writes the list `chert-next` for testers, or `chert` for everyone |
 | `sign` | shows what a list changes, and signs it |
 | `check` | installs the list, and updates to it from every list there ever was |
-| `publish` | copies the signed lists and their packages to the package source |
+| `publish` | copies the signed lists that passed `check`, and their packages, to the package source |
 | `rehearse` | makes a whole release from copies of the real repositories, with keys that are thrown away |
 
 GPL-3.0.

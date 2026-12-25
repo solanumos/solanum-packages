@@ -63,6 +63,15 @@ at() {
   echo "$1 $2 on main: $(git -C "$repos/$1" log -1 --format='%h %s, committed %cs' "$commit"); $fetched$3"
   todo="$todo$1 $2 $commit"$'\n'
 }
+past() {
+  local count
+  count="$(git -C "$repos/$1" rev-list --no-merges --count "refs/tags/$2..refs/heads/main" 2>/dev/null)" || count=0
+  case "$count" in
+  0) echo "$1 has $2 already" ;;
+  1) echo "$1 has $2 already, and 1 commit since isn't in it" ;;
+  *) echo "$1 has $2 already, and $count commits since aren't in it" ;;
+  esac
+}
 todo=""
 libraries=""
 while read -r repo version; do
@@ -83,6 +92,7 @@ while read -r library; do
       echo "solanum-common's $library isn't signed with a key in release-signers, so what's built on it can't be released: $built. raise gives them all a new version" >&2
       exit 1
     }
+    past solanum-common "$library"
     continue
   fi
   number="$(git -C "$repos/solanum-common" show refs/heads/main:Cargo.toml 2>/dev/null | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)" || number=""
@@ -94,7 +104,7 @@ while read -r library; do
 done < <(cut -d ' ' -f 1 <<<"$libraries" | sort -u)
 while read -r repo version; do
   if git -C "$repos/$repo" rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
-    echo "$repo has $version already"
+    past "$repo" "$version"
     continue
   fi
   at "$repo" "$version" ""

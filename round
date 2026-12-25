@@ -77,6 +77,12 @@ given() {
 joined() {
   paste -s -d , - | sed 's/,/, /g'
 }
+highest() {
+  sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1
+}
+older() {
+  [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | highest) == "$2" ]]
+}
 paths_of() {
   if [[ $1 == solanum-packages ]]; then
     printf '%s\n' package ":!$texts"
@@ -286,7 +292,7 @@ next_version() {
   local repo wanted="$whole" changed
   changed="solanum-packages $(those 5 yes)"
   if [[ $(value solanum-packages 3) == yes ]]; then
-    wanted="$(cut -d ' ' -f 2 "$scratch/names" | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1)"
+    wanted="$(cut -d ' ' -f 2 "$scratch/names" | highest)"
     wanted="${wanted%%-*}"
     wanted="${wanted%.*}.$((${wanted##*.} + 1))"
   fi
@@ -654,7 +660,7 @@ go)
   while :; do
     look
     decide
-    if [[ -n $asked && ($coming != "$asked" || $(printf '%s\n' "$whole" "$asked" | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1) != "$asked") ]]; then
+    if [[ -n $asked ]] && { [[ $coming != "$asked" ]] || older "$asked" "$whole"; }; then
       fail "This can't be $asked: $([[ $step == done ]] && echo "nothing has changed since $whole" || echo "a version only goes up from $whole, and one that's begun keeps its number")"
     fi
     case "$step" in

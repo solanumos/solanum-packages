@@ -2,4 +2,5 @@ Types: deb
 URIs: https://solanumos.github.io/packages
 Suites: chert
 Components: main
+Architectures: amd64
 Signed-By: /usr/share/keyrings/solanum.asc

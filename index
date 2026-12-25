@@ -19,6 +19,7 @@ docker run --rm -i --network none --pull never --platform linux/amd64 --user "$(
 set -euo pipefail
 cd /repository
 work=".index-$SUITE"
+[[ -e dists/$SUITE || ! -e .old-$SUITE ]] || mv ".old-$SUITE" "dists/$SUITE"
 rm -rf "$work" ".old-$SUITE"
 mkdir -p "$work/main/binary-amd64" dists
 newest=0
